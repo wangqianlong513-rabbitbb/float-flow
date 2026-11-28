@@ -9,6 +9,7 @@ export class RouteSimulator {
     runner: RunnerState,
     goals: GoalConfig[],
     candidate?: PlacementCandidate,
+    portals?: Array<{ a: GridPos; b: GridPos }>,
   ): PreviewResult {
     const tempGrid = grid.clone();
     if (candidate) {
@@ -59,6 +60,38 @@ export class RouteSimulator {
         return { path, secondaryPath, success: false, reason: '光的颜色不匹配' };
       }
 
+      // Paired spatial portal teleportation (enter portal A -> exit portal B keeping direction)
+      if (portals && portals.length > 0) {
+        let dest: GridPos | null = null;
+        for (const p of portals) {
+          if (p.a.row === next.row && p.a.col === next.col) {
+            dest = p.b;
+            break;
+          }
+          if (p.b.row === next.row && p.b.col === next.col) {
+            dest = p.a;
+            break;
+          }
+        }
+        if (dest) {
+          if (visited.has(stateKey)) {
+            path.push({ ...next, result: 'loop', color });
+            return { path, secondaryPath, success: false, reason: '路线形成循环' };
+          }
+          visited.add(stateKey);
+          const exitStateKey = `${posKey(dest)}:${direction}:${color}`;
+          if (visited.has(exitStateKey)) {
+            path.push({ ...dest, result: 'loop', color, teleported: true });
+            return { path, secondaryPath, success: false, reason: '路线形成循环' };
+          }
+          visited.add(exitStateKey);
+          path.push({ ...next, result: 'pass', color });
+          path.push({ ...dest, result: 'pass', color, teleported: true });
+          current = dest;
+          continue;
+        }
+      }
+
       const tile = tempGrid.getTile(next);
       if (!tile) {
         path.push({ ...next, result: 'dead', color });
@@ -90,7 +123,7 @@ export class RouteSimulator {
       // 分光水晶：激发金色分支折射光流
       if ((tile.type === 'splitter' || config.skill === 'splitter') && !secondaryPath) {
         const splitDir = rotateDirection(direction, 1);
-        secondaryPath = this.traceSecondaryPath(tempGrid, next, splitDir, 'yellow', goals, maxSteps);
+        secondaryPath = this.traceSecondaryPath(tempGrid, next, splitDir, 'yellow', goals, maxSteps, portals);
       }
 
       path.push({ ...next, result: 'pass', color });
@@ -139,6 +172,7 @@ export class RouteSimulator {
     initialColor: RunnerColor,
     goals: GoalConfig[],
     maxSteps: number,
+    portals?: Array<{ a: GridPos; b: GridPos }>,
   ): PathNode[] {
     const secPath: PathNode[] = [];
     let cur = start;
@@ -160,6 +194,33 @@ export class RouteSimulator {
       if (goal) {
         secPath.push({ ...next, result: 'goal', color: col });
         break;
+      }
+      if (portals && portals.length > 0) {
+        let dest: GridPos | null = null;
+        for (const p of portals) {
+          if (p.a.row === next.row && p.a.col === next.col) {
+            dest = p.b;
+            break;
+          }
+          if (p.b.row === next.row && p.b.col === next.col) {
+            dest = p.a;
+            break;
+          }
+        }
+        if (dest) {
+          const pKey = `${posKey(next)}:${dir}`;
+          const exitKey = `${posKey(dest)}:${dir}`;
+          if (visited.has(pKey) || visited.has(exitKey)) {
+            secPath.push({ ...next, result: 'loop', color: col });
+            break;
+          }
+          visited.add(pKey);
+          visited.add(exitKey);
+          secPath.push({ ...next, result: 'pass', color: col });
+          secPath.push({ ...dest, result: 'pass', color: col, teleported: true });
+          cur = dest;
+          continue;
+        }
       }
       const tile = grid.getTile(next);
       if (!tile) {

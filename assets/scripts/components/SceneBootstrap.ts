@@ -27,6 +27,12 @@ export class SceneBootstrap extends Component {
   private victoryPosterRootNode: Node | null = null;
   private gameActionSheetRootNode: Node | null = null;
   private bgGraphicsNode: Graphics | null = null;
+  private skyAmbientGraphics: Graphics | null = null;
+  private ambientTime = 0;
+  private nextMeteorTime = 3.2;
+  private meteorActiveElapsed = -1;
+  private meteorStartX = 240;
+  private meteorStartY = 580;
   private currentTheme = ProfileManager.getProfile().selectedTheme || 0; // 0: Icefield, 1: Starport Mist, 2: Corona Dawn
   private powerSaveMode = ProfileManager.isPowerSaveMode();
   private rotateControlButtons: Node[] = [];
@@ -306,7 +312,7 @@ export class SceneBootstrap extends Component {
         const cryH = 22 * isle.scale;
         const cryW = 6 * isle.scale;
 
-        const cryCol = this.hex(isRose ? '#F472B6' : (isGold ? '#F59E0B' : '#00F0FF'));
+        const cryCol = this.hex(isRose ? '#5EEAD4' : (isGold ? '#F59E0B' : '#00F0FF'));
         graphics.fillColor = new Color(cryCol.r, cryCol.g, cryCol.b, 210);
         graphics.moveTo(cryX - cryW, cryY);
         graphics.lineTo(cryX, cryY + cryH);
@@ -329,7 +335,7 @@ export class SceneBootstrap extends Component {
       const y = Math.cos(i * 631) * 420 + 60;
       const radius = 1.2 + (i % 3) * 0.9;
       graphics.fillColor = themeIdx === 1
-        ? (i % 2 === 0 ? this.hex('#F472B6') : this.hex('#FFFFFF'))
+        ? (i % 2 === 0 ? this.hex('#5EEAD4') : this.hex('#FFFFFF'))
         : (themeIdx === 2
           ? (i % 2 === 0 ? this.hex('#FFD76A') : this.hex('#E0F2FE'))
           : (i % 4 === 0 ? this.hex('#00F0FF') : (i % 3 === 0 ? this.hex('#C084FC') : this.hex('#FFFFFF'))));
@@ -469,10 +475,12 @@ export class SceneBootstrap extends Component {
     // 4. 底部 3 合 1 轻道具坞：💡提示 · 🔨破障 · ↺重置（明确规则边界与求助出口）
     const actionRow = this.createRoot('ActionRow', new Vec3(0, -halfH + 168, 0), uiRoot);
     actionRow.active = true;
+    game.actionRowNode = actionRow;
     game.bulletTimeNode = btMeter.node;
     game.bulletTimeGraphics = btMeter.graphics;
     game.bulletTimeValueLabel = btMeter.valueLabel;
-    const { hammerBtnNode, hammerBtnLabel, resetBtnNode, resetBtnLabel } = this.createSideActionButtons(actionRow, game, new Vec3(0, 0, 0));
+    const { hintBtnNode, hammerBtnNode, hammerBtnLabel, resetBtnNode, resetBtnLabel } = this.createSideActionButtons(actionRow, game, new Vec3(0, 0, 0));
+    game.hintButtonNode = hintBtnNode;
     game.hammerButtonNode = hammerBtnNode;
     game.hammerButtonLabel = hammerBtnLabel;
     game.resetButtonNode = resetBtnNode;
@@ -555,8 +563,8 @@ export class SceneBootstrap extends Component {
         ProfileManager.addEnergy(-1);
       }
 
-      // Cycle emotional color temperature every 5 levels (constellation chapters) to keep visual freshness
-      const chapterTheme = Math.floor(safeIndex / 5) % 3;
+      // Align game theme with 10-level chapter progression (matching Home & LevelSelect)
+      const chapterTheme = Math.floor(safeIndex / 10) % 3;
       this.applyTheme(chapterTheme);
 
       console.log(`[SceneBootstrap] Start journey from ${source}, level index ${safeIndex}!`);
@@ -611,10 +619,10 @@ export class SceneBootstrap extends Component {
       }
       startJourneyLevel(nextIndex, 'continue');
     };
-    game.onShowVictoryPosterCallback = (levelId: number, levelName: string, stars: number, moves: number) => {
+    game.onShowVictoryPosterCallback = (levelId: number, levelName: string, stars: number, moves: number, compactMode?: boolean, hasStarCores?: boolean) => {
       console.log(`[SceneBootstrap] Show Victory Poster for ${levelName}!`);
       victoryPosterRoot.active = true;
-      victoryPoster.showVictory(levelId, levelName, stars, moves);
+      victoryPoster.showVictory(levelId, levelName, stars, moves, !!compactMode, !!hasStarCores, this.currentTheme);
       // 对接：自动同步通关层级和分数至微信关系链排行榜云存储
       const score = levelName.indexOf('今日光路') !== -1 ? Math.max(10, 100 - moves * 8) : (game.getLevelIndex() + 1) * 10 + stars;
       if (levelName.indexOf('今日光路') !== -1) {
@@ -901,7 +909,74 @@ export class SceneBootstrap extends Component {
     this.ensureTransform(node, 2560, 2560);
     const graphics = node.addComponent(Graphics);
     this.bgGraphicsNode = graphics;
+
+    // Quiet ambient twinkling stars + sparse shooting star overlay
+    const ambientNode = new Node('SkyAmbient');
+    ambientNode.layer = Layers.Enum.UI_2D;
+    ambientNode.setParent(parent);
+    ambientNode.setPosition(new Vec3(0, 0, -9));
+    this.ensureTransform(ambientNode, 1440, 2000);
+    this.skyAmbientGraphics = ambientNode.addComponent(Graphics);
+
     this.applyTheme(this.currentTheme);
+  }
+
+  protected update(dt: number): void {
+    if (!this.skyAmbientGraphics || !this.skyAmbientGraphics.isValid) {
+      return;
+    }
+    const g = this.skyAmbientGraphics;
+    g.clear();
+    if (this.powerSaveMode) {
+      return;
+    }
+
+    this.ambientTime += dt;
+    const starCol = this.currentTheme === 1 ? this.hex('#CCFBF1') : (this.currentTheme === 2 ? this.hex('#FEF08A') : this.hex('#E0F2FE'));
+
+    // 10 gentle breathing stars across upper & lower margins
+    for (let i = 0; i < 10; i++) {
+      const sx = Math.sin(i * 173.3 + 1.2) * 320;
+      const sy = Math.cos(i * 97.7 + 0.7) * 560 + 80;
+      const pulse = 0.5 + 0.5 * Math.sin(this.ambientTime * (1.2 + (i % 4) * 0.35) + i * 1.4);
+      const alpha = Math.round(32 + pulse * 135);
+      const r = 1.4 + pulse * 1.1;
+      g.fillColor = new Color(starCol.r, starCol.g, starCol.b, alpha);
+      g.circle(sx, sy, r);
+      g.fill();
+    }
+
+    // Sparse delicate shooting star every ~7.5s
+    if (this.meteorActiveElapsed < 0) {
+      this.nextMeteorTime -= dt;
+      if (this.nextMeteorTime <= 0) {
+        this.meteorActiveElapsed = 0;
+        const seed = Math.floor(this.ambientTime * 10);
+        this.meteorStartX = 120 + (seed % 180);
+        this.meteorStartY = 460 + (seed % 160);
+      }
+    } else {
+      this.meteorActiveElapsed += dt;
+      const duration = 0.65;
+      if (this.meteorActiveElapsed >= duration) {
+        this.meteorActiveElapsed = -1;
+        this.nextMeteorTime = 7.5;
+      } else {
+        const t = this.meteorActiveElapsed / duration;
+        const headX = this.meteorStartX - t * 230;
+        const headY = this.meteorStartY - t * 135;
+        const tailLen = Math.sin(t * Math.PI) * 58;
+        const alpha = Math.round(Math.sin(t * Math.PI) * 185);
+        g.strokeColor = new Color(224, 242, 254, alpha);
+        g.lineWidth = 1.5;
+        g.moveTo(headX + tailLen * 0.86, headY + tailLen * 0.5);
+        g.lineTo(headX, headY);
+        g.stroke();
+        g.fillColor = new Color(255, 255, 255, alpha);
+        g.circle(headX, headY, 2.0);
+        g.fill();
+      }
+    }
   }
 
   private createTopNav(parent: Node, position: Vec3): { levelLabel: Label; starPreviewLabel: Label } {
@@ -1047,7 +1122,7 @@ export class SceneBootstrap extends Component {
     return { node, graphics: g, valueLabel };
   }
 
-  private createSideActionButtons(parent: Node, game: GameRoot, position: Vec3): { hammerBtnNode: Node; hammerBtnLabel: Label; resetBtnNode: Node; resetBtnLabel: Label } {
+  private createSideActionButtons(parent: Node, game: GameRoot, position: Vec3): { hintBtnNode: Node; hammerBtnNode: Node; hammerBtnLabel: Label; resetBtnNode: Node; resetBtnLabel: Label } {
     const root = new Node('SideActions');
     root.layer = Layers.Enum.UI_2D;
     root.setParent(parent);
@@ -1055,7 +1130,7 @@ export class SceneBootstrap extends Component {
     this.ensureTransform(root, 620, 58);
     const palette = getUiPalette(this.currentTheme);
 
-    this.createSideActionButton(root, 'HintBtn', new Vec3(-196, 0, 0), 178, '💡 提 示', palette.panelSoft, '#FACC15', '#FEF08A', () => {
+    const hintRes = this.createSideActionButton(root, 'HintBtn', new Vec3(-196, 0, 0), 178, '💡 提 示', palette.panelSoft, '#FACC15', '#FEF08A', () => {
       game.showGameplayHint();
     });
 
@@ -1067,7 +1142,7 @@ export class SceneBootstrap extends Component {
       game.requestResetWithConfirm();
     });
 
-    return { hammerBtnNode: hammerRes.node, hammerBtnLabel: hammerRes.label, resetBtnNode: resetRes.node, resetBtnLabel: resetRes.label };
+    return { hintBtnNode: hintRes.node, hammerBtnNode: hammerRes.node, hammerBtnLabel: hammerRes.label, resetBtnNode: resetRes.node, resetBtnLabel: resetRes.label };
   }
 
   private showMoreGameActions(game: GameRoot): void {

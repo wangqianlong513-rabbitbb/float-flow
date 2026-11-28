@@ -14,8 +14,20 @@ export class VictoryPoster extends Component {
   public onNextLevelCallback?: () => void;
 
   private posterNode: Node | null = null;
+  private posterBgG: Graphics | null = null;
+  private closeBtnNode: Node | null = null;
+  private titleNode: Node | null = null;
+  private levelNameNode: Node | null = null;
+  private starsNode: Node | null = null;
+  private starBannerNode: Node | null = null;
+  private routeShowcaseNode: Node | null = null;
   private routeGlowNode: Node | null = null;
+  private statsCardNode: Node | null = null;
+  private nextBtnNode: Node | null = null;
+  private shareBtnNode: Node | null = null;
+  private promoPillNode: Node | null = null;
   private levelNameLabel: Label | null = null;
+  private activeThemeIndex: number | null = null;
   private starsLabel: Label | null = null;
   private starBannerLabel: Label | null = null;
   private rewardLabel: Label | null = null;
@@ -46,35 +58,13 @@ export class VictoryPoster extends Component {
       this.closePoster();
     });
 
-    // 2. 主通关水晶面板（尺寸 500 x 650，预留充足垂直呼吸空间）
+    // 2. 主通关水晶面板（支持 480x470 轻享卡片与 500x650 完整海报双模式）
     const poster = this.createNode('PosterBox', new Vec3(0, 0, 0), this.node);
     this.ensureTransform(poster, 500, 650);
     this.posterNode = poster;
 
-    const palette = this.getPalette();
-    const pg = poster.addComponent(Graphics);
-    // 梦幻水晶面板底板
-    pg.fillColor = this.hex(palette.panel);
-    ((pg.fillColor) as any).a = 250;
-    pg.roundRect(-250, -325, 500, 650, 26);
-    pg.fill();
-
-    // 极浅半透明内衬
-    pg.fillColor = this.hex(palette.panelSoft);
-    ((pg.fillColor) as any).a = 70;
-    pg.roundRect(-236, -311, 472, 622, 20);
-    pg.fill();
-
-    // 顶部水晶冰晶反光高光微棱
-    pg.fillColor = new Color(255, 255, 255, 30);
-    pg.roundRect(-220, 302, 440, 6, 3);
-    pg.fill();
-
-    // 低调内敛的水晶边框
-    pg.strokeColor = this.hex(palette.panelBorder);
-    pg.lineWidth = 1.8;
-    pg.roundRect(-250, -325, 500, 650, 26);
-    pg.stroke();
+    this.posterBgG = poster.addComponent(Graphics);
+    this.drawPosterBox(500, 650);
 
     // 阻止点击弹窗内容意外关闭
     poster.on(Node.EventType.TOUCH_END, (e: EventTouch) => {
@@ -94,8 +84,12 @@ export class VictoryPoster extends Component {
     this.createActionButtons(poster);
   }
 
-  public showVictory(levelId: number, levelName: string, stars: number, moves: number): void {
-    console.log(`[VictoryPoster] Show Victory for ${levelName}: ${stars} Stars, ${moves} Moves`);
+  public showVictory(levelId: number, levelName: string, stars: number, moves: number, compactMode = false, hasStarCores = false, themeIndex?: number): void {
+    console.log(`[VictoryPoster] Show Victory for ${levelName}: ${stars} Stars, ${moves} Moves, compact=${compactMode}`);
+    if (typeof themeIndex === 'number') {
+      this.activeThemeIndex = themeIndex;
+    }
+    this.applyLayoutMode(compactMode);
     this.currentLevelId = levelId;
     this.currentLevelName = levelName;
     this.currentStars = Math.max(1, Math.min(3, stars));
@@ -109,6 +103,7 @@ export class VictoryPoster extends Component {
 
     if (this.levelNameLabel) {
       this.levelNameLabel.string = levelName;
+      this.levelNameLabel.color = this.hex(palette.glacier);
     }
 
     if (this.starsLabel) {
@@ -121,7 +116,8 @@ export class VictoryPoster extends Component {
       } else if (levelName.indexOf('无尽') !== -1) {
         this.starBannerLabel.string = `突破第 ${stars} 阶 · 得分 ${moves} 分`;
       } else {
-        const desc = this.currentStars === 3 ? '完美通关 · 光轨极简通畅' : (this.currentStars === 2 ? '顺利接通 · 仍有更佳步数' : '成功破局 · 步数稍长');
+        const twoStarDesc = hasStarCores ? '顺利接通 · 绕路收齐星核即可 3★' : '顺利接通 · 仍有更佳步数';
+        const desc = this.currentStars === 3 ? '完美通关 · 光轨极简通畅' : (this.currentStars === 2 ? twoStarDesc : '成功破局 · 步数稍长');
         this.starBannerLabel.string = `${desc} (${moves} 步)`;
       }
     }
@@ -190,6 +186,7 @@ export class VictoryPoster extends Component {
 
     // 优雅关闭按钮 (X = 215, Y = 288)
     const closeBtn = this.createNode('CloseBtn', new Vec3(215, 288, 0), parent);
+    this.closeBtnNode = closeBtn;
     this.ensureTransform(closeBtn, 42, 42);
     const cg = closeBtn.addComponent(Graphics);
     cg.fillColor = this.hex(palette.panelSoft);
@@ -205,20 +202,24 @@ export class VictoryPoster extends Component {
     });
 
     // 1. 主通关大标题 (Y = 276, 28pt 奖励金，去除背后杂乱色块)
-    this.createLabel(parent, 'Title', new Vec3(0, 276, 0), '★ 恭 喜 通 关 ★', 28, palette.gold, 380, 36);
+    this.titleNode = this.createLabel(parent, 'Title', new Vec3(0, 276, 0), '★ 恭 喜 通 关 ★', 28, palette.gold, 380, 36).node;
 
     // 2. 关卡名称小标题 (Y = 240, 20pt 冰川蓝)
     this.levelNameLabel = this.createLabel(parent, 'LevelName', new Vec3(0, 240, 0), '第 1 关 · 光信出发', 20, palette.glacier, 380, 28);
+    this.levelNameNode = this.levelNameLabel.node;
 
     // 3. 醒目金色星级展示 (Y = 196, 36pt 纯金光辉)
     this.starsLabel = this.createLabel(parent, 'Stars', new Vec3(0, 196, 0), '★  ★  ★', 36, palette.gold, 300, 42);
+    this.starsNode = this.starsLabel.node;
 
     // 4. 评价与步数信息 (Y = 162, 16pt 静谧灰蓝)
     this.starBannerLabel = this.createLabel(parent, 'StarBanner', new Vec3(0, 162, 0), '完美通关 · 光轨极简通畅 (1 步)', 16, palette.muted, 380, 24);
+    this.starBannerNode = this.starBannerLabel.node;
   }
 
   private createRouteShowcase(parent: Node): void {
     const showcaseRoot = this.createNode('RouteShowcase', new Vec3(0, 48, 0), parent);
+    this.routeShowcaseNode = showcaseRoot;
     this.ensureTransform(showcaseRoot, 340, 170);
     const palette = this.getPalette();
     const g = showcaseRoot.addComponent(Graphics);
@@ -311,6 +312,7 @@ export class VictoryPoster extends Component {
   private createStatsCard(parent: Node): void {
     // 整合为单块干净通透的战绩胶囊卡片 (Y = -68, 高度 54)
     const card = this.createNode('StatsCard', new Vec3(0, -68, 0), parent);
+    this.statsCardNode = card;
     this.ensureTransform(card, 430, 54);
     const palette = this.getPalette();
     const g = card.addComponent(Graphics);
@@ -344,6 +346,7 @@ export class VictoryPoster extends Component {
 
     // 1. 第一优先级核心 CTA：继续下一关 (Y = -145, 宽度 430, 高度 54, 极光青突出)
     const nextBtn = this.createNode('NextLevelBtn', new Vec3(0, -145, 0), parent);
+    this.nextBtnNode = nextBtn;
     this.ensureTransform(nextBtn, 430, 54);
     const ng = nextBtn.addComponent(Graphics);
 
@@ -425,6 +428,7 @@ export class VictoryPoster extends Component {
 
     // 右：分享光轨战绩 (宽 206, 高 46)
     const shareBtn = this.createNode('ShareBtn', new Vec3(112, -218, 0), parent);
+    this.shareBtnNode = shareBtn;
     this.ensureTransform(shareBtn, 206, 46);
     const sg = shareBtn.addComponent(Graphics);
     sg.fillColor = this.hex(palette.panelSoft);
@@ -452,6 +456,7 @@ export class VictoryPoster extends Component {
 
     // 3. 底部哈密兔联动推荐 (Y = -272)
     const promoPill = this.createNode('PromoPill', new Vec3(0, -272, 0), parent);
+    this.promoPillNode = promoPill;
     this.ensureTransform(promoPill, 430, 36);
     const pg = promoPill.addComponent(Graphics);
     pg.fillColor = this.hex('#0B1B2F');
@@ -470,6 +475,67 @@ export class VictoryPoster extends Component {
     });
   }
 
+  private drawPosterBox(width: number, height: number): void {
+    if (!this.posterBgG || !this.posterNode) return;
+    this.ensureTransform(this.posterNode, width, height);
+    const palette = this.getPalette();
+    const pg = this.posterBgG;
+    const hw = width / 2;
+    const hh = height / 2;
+    pg.clear();
+    pg.fillColor = this.hex(palette.panel);
+    ((pg.fillColor) as any).a = 250;
+    pg.roundRect(-hw, -hh, width, height, 26);
+    pg.fill();
+
+    pg.fillColor = this.hex(palette.panelSoft);
+    ((pg.fillColor) as any).a = 70;
+    pg.roundRect(-hw + 14, -hh + 14, width - 28, height - 28, 20);
+    pg.fill();
+
+    pg.fillColor = new Color(255, 255, 255, 30);
+    pg.roundRect(-hw + 30, hh - 23, width - 60, 6, 3);
+    pg.fill();
+
+    pg.strokeColor = this.hex(palette.panelBorder);
+    pg.lineWidth = 1.8;
+    pg.roundRect(-hw, -hh, width, height, 26);
+    pg.stroke();
+  }
+
+  private applyLayoutMode(compactMode: boolean): void {
+    if (compactMode) {
+      this.drawPosterBox(480, 470);
+      if (this.closeBtnNode) this.closeBtnNode.setPosition(new Vec3(202, 198, 0));
+      if (this.titleNode) this.titleNode.setPosition(new Vec3(0, 186, 0));
+      if (this.levelNameNode) this.levelNameNode.setPosition(new Vec3(0, 148, 0));
+      if (this.starsNode) this.starsNode.setPosition(new Vec3(0, 102, 0));
+      if (this.starBannerNode) this.starBannerNode.setPosition(new Vec3(0, 66, 0));
+      if (this.routeShowcaseNode) this.routeShowcaseNode.active = false;
+      if (this.statsCardNode) this.statsCardNode.setPosition(new Vec3(0, 4, 0));
+      if (this.nextBtnNode) this.nextBtnNode.setPosition(new Vec3(0, -76, 0));
+      if (this.doubleRewardBtn) this.doubleRewardBtn.setPosition(new Vec3(-112, -152, 0));
+      if (this.shareBtnNode) this.shareBtnNode.setPosition(new Vec3(112, -152, 0));
+      if (this.promoPillNode) this.promoPillNode.active = false;
+    } else {
+      this.drawPosterBox(500, 650);
+      if (this.closeBtnNode) this.closeBtnNode.setPosition(new Vec3(215, 288, 0));
+      if (this.titleNode) this.titleNode.setPosition(new Vec3(0, 276, 0));
+      if (this.levelNameNode) this.levelNameNode.setPosition(new Vec3(0, 240, 0));
+      if (this.starsNode) this.starsNode.setPosition(new Vec3(0, 196, 0));
+      if (this.starBannerNode) this.starBannerNode.setPosition(new Vec3(0, 162, 0));
+      if (this.routeShowcaseNode) {
+        this.routeShowcaseNode.active = true;
+        this.routeShowcaseNode.setPosition(new Vec3(0, 48, 0));
+      }
+      if (this.statsCardNode) this.statsCardNode.setPosition(new Vec3(0, -68, 0));
+      if (this.nextBtnNode) this.nextBtnNode.setPosition(new Vec3(0, -145, 0));
+      if (this.doubleRewardBtn) this.doubleRewardBtn.setPosition(new Vec3(-112, -218, 0));
+      if (this.shareBtnNode) this.shareBtnNode.setPosition(new Vec3(112, -218, 0));
+      if (this.promoPillNode) this.promoPillNode.active = true;
+    }
+  }
+
   private getBaseReward(): number {
     if (this.currentLevelName.indexOf('今日光路') !== -1) {
       return this.currentMoves <= 4 ? 80 : 50;
@@ -481,7 +547,8 @@ export class VictoryPoster extends Component {
   }
 
   private getPalette() {
-    return getUiPalette(ProfileManager.getProfile().selectedTheme || 0);
+    const idx = this.activeThemeIndex !== null ? this.activeThemeIndex : (ProfileManager.getProfile().selectedTheme || 0);
+    return getUiPalette(idx);
   }
 
   private drawIsometricBlock(

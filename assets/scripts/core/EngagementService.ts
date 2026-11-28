@@ -69,8 +69,8 @@ export class EngagementService {
     if (reason.indexOf('虚空') >= 0 || reason.indexOf('没有水晶路') >= 0) {
       return {
         grade: minGoalDistance <= 1 ? '差一格' : '坠入虚空',
-        rescueText: minGoalDistance <= 1 ? '只差最后一格，最适合发给好友一格救援。' : '前方缺少承接道路，看广告可补一张命运牌。',
-        shareText: minGoalDistance <= 1 ? '差一格就通关，帮我接上！' : '光要掉下去了，帮我补路！',
+        rescueText: minGoalDistance <= 1 ? '只差最后一格，最适合发给好友一格救援。' : '前方缺少承接光路，使用【💡提示】可直接校准关键水晶。',
+        shareText: minGoalDistance <= 1 ? '差一格就通关，帮我接上！' : '光要断在这里了，帮我接一下！',
         missingCell: last || undefined,
       };
     }
@@ -85,8 +85,8 @@ export class EngagementService {
     if (reason.indexOf('方向') >= 0 || reason.indexOf('连通') >= 0) {
       return {
         grade: '差一张牌',
-        rescueText: '当前路线方向不对，好友进来只要换一块关键水晶。',
-        shareText: '我这张牌转错了，帮我重接光路！',
+        rescueText: '当前水晶朝向未接通，使用【💡提示】可校准关键水晶，或发给好友帮接！',
+        shareText: '我这几块水晶转晕了，帮我接上这束光！',
         missingCell: last || undefined,
       };
     }

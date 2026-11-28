@@ -328,10 +328,10 @@ export class SettingsModal extends Component {
     this.createLabel(rulesBox, 'Title', new Vec3(0, 140, 0), '浮岛流光 · 玩法速记', 26, '#FDE047', 540, 40);
 
     const rules = [
-      { tag: '放置接光', desc: '拖拽或点击手牌铺设，连接起点与终点光路。', color: '#38BDF8' },
-      { tag: '指哪转哪', desc: '轻点手中卡牌或棋盘已放地砖，直接原地旋转 90°！', color: '#34D399' },
-      { tag: '子弹时间', desc: '流光跑动时拖起手牌触发减速，争取关键补路时间。', color: '#FDE047' },
-      { tag: '撤回重置', desc: '撤回退一步，重置清盘重拿手牌，随时救回死局。', color: '#F472B6' }
+      { tag: '轻触旋转', desc: '轻点棋盘上的水晶地砖原地旋转，实时点亮金色光路。', color: '#38BDF8' },
+      { tag: '滑动连转', desc: '指尖顺着路线连续划过相邻水晶，一划串联多格转向！', color: '#34D399' },
+      { tag: '星桥星门', desc: '银框锚定星桥不可转动；若遇成对星门，光束可跨盘跃迁。', color: '#FDE047' },
+      { tag: '破障提示', desc: '陨石阻路可用【🔨破障】击碎，【💡提示】可校准关键水晶。', color: '#5EEAD4' }
     ];
 
     rules.forEach((r, idx) => {

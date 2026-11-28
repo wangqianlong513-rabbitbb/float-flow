@@ -153,6 +153,17 @@ export class CrystalAudioService {
   }
 
   /**
+   * 接通终点瞬间的清脆水滴上扬双音 (ASMR 轻治愈贯通高潮)
+   */
+  public static playConnectSparkle(): void {
+    if (ProfileManager.isPowerSaveMode()) return;
+    this.playTone(880, 0.32, 0.22);
+    setTimeout(() => {
+      this.playTone(1318.51, 0.55, 0.28);
+    }, 55);
+  }
+
+  /**
    * 圣所大复苏通关辉煌和弦琶音 (C5 -> E5 -> G5 -> C6 大三和弦天国之门)
    */
   public static playAwakeningChord(): void {

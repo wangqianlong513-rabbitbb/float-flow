@@ -7,6 +7,7 @@ import {
   Label,
   Layers,
   Node,
+  UIOpacity,
   UITransform,
   Vec3,
   director,
@@ -16,7 +17,7 @@ import {
 import { CardSystem } from '../core/CardSystem';
 import { GridManager } from '../core/GridManager';
 import { DIRECTIONS, move, posKey, rotateDirection } from '../core/DirectionUtils';
-import { Direction, GoalConfig, GridPos, LevelConfig, RunnerColor, RunnerState, TileInstance, TileType } from '../core/GameTypes';
+import { Direction, GoalConfig, GridPos, LevelConfig, PathNode, RunnerColor, RunnerState, TileInstance, TileType } from '../core/GameTypes';
 import { RouteSimulator } from '../core/RouteSimulator';
 import {
   createTile,
@@ -140,6 +141,12 @@ export class GameRoot extends Component {
   constellationLabel: Label | null = null;
 
   @property(Node)
+  actionRowNode: Node | null = null;
+
+  @property(Node)
+  hintButtonNode: Node | null = null;
+
+  @property(Node)
   hammerButtonNode: Node | null = null;
 
   @property(Label)
@@ -155,6 +162,8 @@ export class GameRoot extends Component {
   private hammerCharges = 2;
   private hammerModeActive = false;
   private resetArmedUntil = 0;
+  private stuckHintShown = false;
+  private constellationFaded = false;
   private illuminatedCellKeys: Set<string> = new Set();
   private previewLitStars = 0;
   private previewProgressRatio = 0;
@@ -166,6 +175,12 @@ export class GameRoot extends Component {
   private isNearGoal = false;
   private goalNodes: Node[] = [];
   private currentSolutionSteps: Array<{ row: number; col: number; type: TileType; correctRot: number }> = [];
+  private boardBasePos: Vec3 = new Vec3(0, 153, 0);
+  private boardFloatPhase = 0;
+  private previewFlowSegments: Array<[Vec3, Vec3]> = [];
+  private previewFlowConnected = false;
+  private flowBeadsGraphics: Graphics | null = null;
+  private flowBeadPhase = 0;
 
   @property(Node)
   fogRoot: Node | null = null;
@@ -179,7 +194,7 @@ export class GameRoot extends Component {
   private obstacleDrillTimer: any = null;
 
   public onShowReviveModalCallback?: (summary: FailureShareSummary) => void;
-  public onShowVictoryPosterCallback?: (levelId: number, levelName: string, stars: number, moves: number) => void;
+  public onShowVictoryPosterCallback?: (levelId: number, levelName: string, stars: number, moves: number, compactMode?: boolean, hasStarCores?: boolean) => void;
 
   @property
   tileWidth = 112;
@@ -298,6 +313,9 @@ export class GameRoot extends Component {
       return;
     }
 
+    this.updateBoardFloat(deltaTime);
+    this.updateFlowBeads(deltaTime);
+
     // 1. Bullet Time Mechanics: specifically triggers ONLY during card dragging (`isDragging`), never just by running!
     const isDragging = this.dragTile !== null;
     const isRunning = this.runner.state === 'RUNNING';
@@ -324,6 +342,59 @@ export class GameRoot extends Component {
     if (this.runnerTimer >= this.level.runnerStepSeconds / Math.max(0.1, this.runner.speed)) {
       this.runnerTimer = 0;
       this.advanceRunnerOneStep();
+    }
+  }
+
+  private updateBoardFloat(dt: number): void {
+    if (!this.boardRoot || !this.boardRoot.isValid || !this.runner) {
+      return;
+    }
+    if (this.powerSaveMode || this.runner.state === 'RUNNING') {
+      this.boardRoot.setPosition(this.boardBasePos);
+      if (this.previewRoot && this.previewRoot.isValid) this.previewRoot.setPosition(this.boardBasePos);
+      if (this.runnerRoot && this.runnerRoot.isValid) this.runnerRoot.setPosition(this.boardBasePos);
+      return;
+    }
+    this.boardFloatPhase += dt;
+    const dy = Math.sin(this.boardFloatPhase * 1.55) * 3.5;
+    const floatPos = new Vec3(this.boardBasePos.x, this.boardBasePos.y + dy, this.boardBasePos.z);
+    this.boardRoot.setPosition(floatPos);
+    if (this.previewRoot && this.previewRoot.isValid) this.previewRoot.setPosition(floatPos);
+    if (this.runnerRoot && this.runnerRoot.isValid) this.runnerRoot.setPosition(floatPos);
+  }
+
+  private updateFlowBeads(dt: number): void {
+    if (!this.flowBeadsGraphics || !this.flowBeadsGraphics.isValid) {
+      return;
+    }
+    const g = this.flowBeadsGraphics;
+    g.clear();
+    if (this.powerSaveMode || !this.runner || this.runner.state !== 'IDLE' || this.previewFlowSegments.length === 0) {
+      return;
+    }
+
+    const segs = this.previewFlowSegments;
+    const segCount = segs.length;
+    const cycleRate = 1.15 / Math.max(2.2, segCount * 0.55);
+    this.flowBeadPhase = (this.flowBeadPhase + dt * cycleRate) % 1;
+
+    const beadCount = segCount >= 4 ? 2 : 1;
+    const haloCol = this.previewFlowConnected ? this.hex('#FDE047') : this.hex('#7DD3FC');
+    for (let b = 0; b < beadCount; b++) {
+      const progress = (this.flowBeadPhase + b / beadCount) % 1;
+      const scaled = progress * segCount;
+      const idx = Math.min(segCount - 1, Math.floor(scaled));
+      const frac = scaled - idx;
+      const [p0, p1] = segs[idx];
+      const bx = p0.x + (p1.x - p0.x) * frac;
+      const by = p0.y + (p1.y - p0.y) * frac;
+
+      g.fillColor = new Color(haloCol.r, haloCol.g, haloCol.b, 85);
+      g.circle(bx, by, 7.5);
+      g.fill();
+      g.fillColor = new Color(255, 255, 255, 235);
+      g.circle(bx, by, 3.4);
+      g.fill();
     }
   }
 
@@ -470,7 +541,7 @@ export class GameRoot extends Component {
     if (last.prevRotation !== undefined && this.grid) {
       const tile: TileInstance = { type: last.tileType || 'straight', rotation: last.prevRotation };
       this.grid.setTile(last.pos, tile);
-      this.renderTile(last.pos, tile);
+      this.renderTile(last.pos, tile, -90);
       this.setSelectedPlacedPos(last.pos);
       this.updateRoutePreviewLine();
       this.setStatus('已撤销上一次旋转');
@@ -530,7 +601,7 @@ export class GameRoot extends Component {
   public shareCurrentResidual(): void {
     if (!this.level || !this.runner) return;
     WeChatService.vibrateShort('light');
-    const preview = this.grid ? RouteSimulator.simulate(this.grid, this.runner, this.level.goals) : null;
+    const preview = this.grid ? this.simulateRoute() : null;
     const insight = this.lastFailureInsight
       ?? EngagementService.analyzeFailure('主动残局求助', this.runner, this.level.goals, preview?.path ?? []);
     const assistId = `${this.level.id}-${Date.now().toString(36)}-${Math.floor(Math.random() * 10000)}`;
@@ -821,6 +892,9 @@ export class GameRoot extends Component {
     this.isNearGoal = false;
     this.goalNodes = [];
     this.resetArmedUntil = 0;
+    this.stuckHintShown = false;
+    this.constellationFaded = false;
+    this.syncConstellationStripOpacity(255);
     if (this.resetButtonLabel) {
       this.resetButtonLabel.string = '↺ 重 置';
       this.resetButtonLabel.color = this.hex('#E0F2FE');
@@ -894,6 +968,9 @@ export class GameRoot extends Component {
     this.isNearGoal = false;
     this.goalNodes = [];
     this.resetArmedUntil = 0;
+    this.stuckHintShown = false;
+    this.constellationFaded = false;
+    this.syncConstellationStripOpacity(255);
     if (this.resetButtonLabel) {
       this.resetButtonLabel.string = '↺ 重 置';
       this.resetButtonLabel.color = this.hex('#E0F2FE');
@@ -1262,12 +1339,18 @@ export class GameRoot extends Component {
             cell.col = cols - 1 - cell.col;
           });
         }
+        if (copied.portals) {
+          copied.portals.forEach((p) => {
+            p.a.col = cols - 1 - p.a.col;
+            p.b.col = cols - 1 - p.b.col;
+          });
+        }
 
         this.level = copied;
         this.currentTheme = 1; // Auto Theme 1 (Starport Mist) for Chapter 2
       } else {
         this.level = copied;
-        this.currentTheme = Math.floor(safeIndex / 5) % 3;
+        this.currentTheme = Math.floor(safeIndex / 10) % 3;
       }
     }
 
@@ -1284,13 +1367,18 @@ export class GameRoot extends Component {
     this.isNearGoal = false;
     this.goalNodes = [];
     this.resetArmedUntil = 0;
+    this.stuckHintShown = false;
+    this.constellationFaded = false;
+    this.syncConstellationStripOpacity(255);
+    if (this.actionRowNode) {
+      this.actionRowNode.active = true;
+    }
     if (this.resetButtonLabel) {
       this.resetButtonLabel.string = '↺ 重 置';
       this.resetButtonLabel.color = this.hex('#E0F2FE');
     }
     this.hammerCharges = 2;
     this.hammerModeActive = false;
-    this.ensureLevelPuzzleTilesOnBoard();
 
     this.bonusCell = null;
     this.bonusCollected = false;
@@ -1322,6 +1410,9 @@ export class GameRoot extends Component {
           if (isInitial) {
             continue;
           }
+          if (this.isPortalCell(pos)) {
+            continue;
+          }
           candidates.push(pos);
         }
       }
@@ -1331,6 +1422,9 @@ export class GameRoot extends Component {
         this.level.starCores = [{ ...this.bonusCell }];
       }
     }
+
+    // Generate guaranteed-solvable board after starCores & portals are finalized
+    this.ensureLevelPuzzleTilesOnBoard();
 
     this.runner = { ...this.level!.start, state: 'IDLE' };
     this.cardSystem = new CardSystem(this.withSkillTiles(this.level.tilePool), this.level.handSize, this.level.fixedHands ?? []);
@@ -1442,7 +1536,7 @@ export class GameRoot extends Component {
     };
 
     // 1. Ensure primary solution path is 100% mathematically solvable via RouteSimulator!
-    const currentSim = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+    const currentSim = this.simulateRoute();
     if (currentSim.success) {
       this.scramblePlacedTiles();
     } else {
@@ -1465,7 +1559,7 @@ export class GameRoot extends Component {
         }
       }
 
-      let verify = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+      let verify = this.simulateRoute();
       if (!verify.success && this.level.goals.length > 0) {
         // Fallback: clear failed hint steps and solve all required goals + color gates cleanly via bfsSolveAllGoals
         for (const s of resolvedSteps) {
@@ -1473,7 +1567,7 @@ export class GameRoot extends Component {
           placedKeys.delete(this.key({ row: s.row, col: s.col }));
         }
         resolvedSteps.length = 0;
-        safeSteps = this.bfsSolveAllGoals(this.level.start, this.level.goals, obstacleSet, this.grid.rows, this.grid.cols);
+        safeSteps = this.bfsSolveAllGoals(this.level.start, this.level.goals, obstacleSet, this.grid.rows, this.grid.cols, this.level.portals);
         placeStepTile(safeSteps, true, true, true, false);
         if (needColor) {
           const paintType: TileType = needColor === 'blue' ? 'paint_blue' : 'paint_red';
@@ -1484,7 +1578,7 @@ export class GameRoot extends Component {
             this.grid.setTile({ row: firstStraight.row, col: firstStraight.col }, { type: paintType, rotation: 0 });
           }
         }
-        verify = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+        verify = this.simulateRoute();
       }
 
       // Now scramble all rotatable primary solution tiles so the player actively solves it
@@ -1530,7 +1624,7 @@ export class GameRoot extends Component {
       const anchors: GridPos[] = [this.level.start, ...this.level.starCores, this.level.goals[0]];
       const greedyWaypoints: GridPos[] = [];
       for (let i = 0; i < anchors.length - 1; i++) {
-        const sub = this.bfsBetween(anchors[i], anchors[i + 1], obstacleSet, this.grid.rows, this.grid.cols);
+        const sub = this.bfsBetween(anchors[i], anchors[i + 1], obstacleSet, this.grid.rows, this.grid.cols, this.level.portals);
         if (sub.length > 0) {
           greedyWaypoints.push(...(i === 0 ? sub : sub.slice(1)));
         }
@@ -1596,7 +1690,7 @@ export class GameRoot extends Component {
       for (let i = 0; i < hints.length - 1; i++) {
         const from = hints[i];
         const to = hints[i + 1];
-        const subPath = this.bfsBetween(from, to, obstacleSet, rows, cols);
+        const subPath = this.bfsBetween(from, to, obstacleSet, rows, cols, level.portals);
         if (subPath.length > 0) {
           const slice = i === 0 ? subPath : subPath.slice(1);
           waypoints.push(...slice);
@@ -1613,11 +1707,33 @@ export class GameRoot extends Component {
     const targetGoal = level.goals[0];
     if (!targetGoal) return [];
 
-    return this.bfsStartToGoal(level.start, targetGoal, obstacleSet, rows, cols);
+    return this.bfsSolveAllGoals(level.start, level.goals, obstacleSet, rows, cols, level.portals);
   }
 
-  private bfsBetween(from: GridPos, to: GridPos, obstacleSet: Set<string>, rows: number, cols: number): GridPos[] {
+  private buildPortalMap(portals?: Array<{ a: GridPos; b: GridPos }>): Map<string, GridPos> {
+    const map = new Map<string, GridPos>();
+    if (!portals) return map;
+    for (const p of portals) {
+      map.set(`${p.a.row}:${p.a.col}`, p.b);
+      map.set(`${p.b.row}:${p.b.col}`, p.a);
+    }
+    return map;
+  }
+
+  private bfsBetween(
+    from: GridPos,
+    to: GridPos,
+    obstacleSet: Set<string>,
+    rows: number,
+    cols: number,
+    portals?: Array<{ a: GridPos; b: GridPos }>,
+  ): GridPos[] {
     if (from.row === to.row && from.col === to.col) return [from];
+    const portalMap = this.buildPortalMap(portals);
+    const directPortal = portalMap.get(`${from.row}:${from.col}`);
+    if (directPortal && directPortal.row === to.row && directPortal.col === to.col) {
+      return [from, to];
+    }
 
     const queue: Array<{ pos: GridPos; path: GridPos[] }> = [{ pos: from, path: [from] }];
     const visited = new Set<string>([`${from.row}:${from.col}`]);
@@ -1633,6 +1749,17 @@ export class GameRoot extends Component {
         if (n.row < 0 || n.row >= rows || n.col < 0 || n.col >= cols) continue;
         const key = `${n.row}:${n.col}`;
         if ((n.row !== to.row || n.col !== to.col) && obstacleSet.has(key)) continue;
+
+        const exit = portalMap.get(key);
+        if (exit) {
+          const exitKey = `${exit.row}:${exit.col}`;
+          if (!visited.has(exitKey)) {
+            visited.add(exitKey);
+            queue.push({ pos: exit, path: [...path, n, exit] });
+          }
+          continue;
+        }
+
         if (!visited.has(key)) {
           visited.add(key);
           queue.push({ pos: n, path: [...path, n] });
@@ -1673,7 +1800,8 @@ export class GameRoot extends Component {
     goals: GoalConfig[],
     obstacleSet: Set<string>,
     rows: number,
-    cols: number
+    cols: number,
+    portals?: Array<{ a: GridPos; b: GridPos }>,
   ): Array<{ row: number; col: number; inDir: Direction; outDir: Direction }> {
     const reqGoals = goals.filter((g) => g.required);
     const targets = reqGoals.length > 0 ? reqGoals : (goals.length > 0 ? [goals[0]] : []);
@@ -1681,6 +1809,7 @@ export class GameRoot extends Component {
     const targetMask = (1 << targets.length) - 1;
     const goalIndexMap = new Map<string, number>();
     targets.forEach((g, idx) => goalIndexMap.set(`${g.row}:${g.col}`, idx));
+    const portalMap = this.buildPortalMap(portals);
 
     const firstPos = move(start, start.direction);
     if (firstPos.row < 0 || firstPos.row >= rows || firstPos.col < 0 || firstPos.col >= cols) return [];
@@ -1696,12 +1825,18 @@ export class GameRoot extends Component {
     const queue: BFSItem[] = [];
     const visited = new Set<string>();
 
-    const firstGoalIdx = goalIndexMap.get(`${firstPos.row}:${firstPos.col}`);
+    const firstKey = `${firstPos.row}:${firstPos.col}`;
+    const firstGoalIdx = goalIndexMap.get(firstKey);
+    const firstPortalExit = portalMap.get(firstKey);
     if (firstGoalIdx !== undefined) {
       const mask = 1 << firstGoalIdx;
       if (mask === targetMask) return [];
       queue.push({ pos: firstPos, dir: start.direction, mask, steps: [] });
-      visited.add(`${firstPos.row}:${firstPos.col}:${start.direction}:${mask}`);
+      visited.add(`${firstKey}:${start.direction}:${mask}`);
+    } else if (firstPortalExit) {
+      queue.push({ pos: firstPortalExit, dir: start.direction, mask: 0, steps: [] });
+      visited.add(`${firstKey}:${start.direction}:0`);
+      visited.add(`${firstPortalExit.row}:${firstPortalExit.col}:${start.direction}:0`);
     } else {
       for (const outDir of [start.direction, rotateDirection(start.direction, 1), rotateDirection(start.direction, 3)]) {
         queue.push({
@@ -1710,7 +1845,7 @@ export class GameRoot extends Component {
           mask: 0,
           steps: [{ row: firstPos.row, col: firstPos.col, inDir: start.direction, outDir }],
         });
-        visited.add(`${firstPos.row}:${firstPos.col}:${outDir}:0`);
+        visited.add(`${firstKey}:${outDir}:0`);
       }
     }
 
@@ -1730,6 +1865,18 @@ export class GameRoot extends Component {
         if (!visited.has(stateKey)) {
           visited.add(stateKey);
           queue.push({ pos: nextPos, dir: cur.dir, mask: nextMask, steps: cur.steps });
+        }
+        continue;
+      }
+
+      const portalExit = portalMap.get(nextKey);
+      if (portalExit) {
+        const enterKey = `${nextKey}:${cur.dir}:${cur.mask}`;
+        const exitKey = `${portalExit.row}:${portalExit.col}:${cur.dir}:${cur.mask}`;
+        if (!visited.has(enterKey) && !visited.has(exitKey)) {
+          visited.add(enterKey);
+          visited.add(exitKey);
+          queue.push({ pos: portalExit, dir: cur.dir, mask: cur.mask, steps: cur.steps });
         }
         continue;
       }
@@ -1759,7 +1906,7 @@ export class GameRoot extends Component {
     rows: number,
     cols: number
   ): Array<{ row: number; col: number; inDir: Direction; outDir: Direction }> {
-    return this.bfsSolveAllGoals(start, [goal], obstacleSet, rows, cols);
+    return this.bfsSolveAllGoals(start, [goal], obstacleSet, rows, cols, this.level?.portals);
   }
 
   private scheduleAutoLaunch(): void {
@@ -1785,6 +1932,9 @@ export class GameRoot extends Component {
   }
 
   private updateHeroButtonState(connected: boolean, remainingStars = 0): void {
+    if (this.actionRowNode) {
+      this.actionRowNode.active = !(connected && remainingStars === 0);
+    }
     if (!this.heroButtonNode) return;
     this.heroButtonNode.active = connected;
     if (connected) {
@@ -2221,7 +2371,7 @@ export class GameRoot extends Component {
         const updated: TileInstance = { ...lastTile, rotation: targetRot };
         this.grid.setTile(lastCell, updated);
         this.usedMoves++;
-        this.renderTile(lastCell, updated);
+        this.renderTile(lastCell, updated, 90);
         CrystalAudioService.playStepChime(this.gesturePath.length);
         WeChatService.vibrateShort('light');
         this.updateLabels();
@@ -2243,7 +2393,7 @@ export class GameRoot extends Component {
         const updated: TileInstance = { ...lastTile, rotation: targetRot };
         this.grid.setTile(lastCell, updated);
         this.usedMoves++;
-        this.renderTile(lastCell, updated);
+        this.renderTile(lastCell, updated, 90);
         CrystalAudioService.playStepChime(this.gesturePath.length);
         WeChatService.vibrateShort('light');
         this.updateLabels();
@@ -2305,6 +2455,8 @@ export class GameRoot extends Component {
     const symmetricGap = totalRemainingGap / 2;
     const boardCenterY = Math.round(tipPillTopY + symmetricGap + visualBoardHeight / 2);
     const boardPos = new Vec3(0, boardCenterY, 0);
+    this.boardBasePos = boardPos.clone();
+    this.boardFloatPhase = 0;
 
     if (this.boardRoot) this.boardRoot.setPosition(boardPos);
     if (this.previewRoot) this.previewRoot.setPosition(boardPos);
@@ -2445,19 +2597,19 @@ export class GameRoot extends Component {
         graphics.stroke();
       } else {
         const isEven = (pos.row + pos.col) % 2 === 0;
-        // 通透清亮琉璃底格（柔和冰蓝渐变质感，不喧宾夺主）
+        // 通透清亮低对比琉璃底格（压低网格线存在感，凸显连通激光）
         let topCol = isEven ? this.hex('#153560') : this.hex('#1A4072');
         let strokeCol = isEven ? this.hex('#38BDF8') : this.hex('#60A5FA');
-        ((strokeCol as any)).a = 72;
+        ((strokeCol as any)).a = 50;
 
         if (isRose) {
           topCol = isEven ? this.hex('#143563') : this.hex('#194277');
           strokeCol = isEven ? this.hex('#5EEAD4') : this.hex('#93C5FD');
-          ((strokeCol as any)).a = 78;
+          ((strokeCol as any)).a = 54;
         } else if (isGold) {
           topCol = isEven ? this.hex('#144157') : this.hex('#194E68');
           strokeCol = isEven ? this.hex('#2DD4BF') : this.hex('#FBBF24');
-          ((strokeCol as any)).a = 78;
+          ((strokeCol as any)).a = 54;
         }
 
         this.drawTopDownTile(graphics, topCol, strokeCol, 1.2, this.tileWidth, this.tileHeight, 0, 0, 3);
@@ -2498,12 +2650,15 @@ export class GameRoot extends Component {
       sg.circle(0, 0, 34);
       sg.stroke();
 
-      // Core orb
+      // Core orb (warm ivory-gold center so Start remains unmistakable on blue/teal backgrounds)
       sg.fillColor = this.hex('#10B981');
       sg.circle(0, 0, 21);
       sg.fill();
+      sg.fillColor = this.hex('#FEF9C3');
+      sg.circle(0, 0, 11);
+      sg.fill();
       sg.fillColor = this.hex('#FFFFFF');
-      sg.circle(0, 0, 10);
+      sg.circle(0, 0, 5.5);
       sg.fill();
 
       // Bold directional launch arrow pointing along start.direction
@@ -2529,6 +2684,51 @@ export class GameRoot extends Component {
 
     for (const goal of this.level.goals) {
       this.drawGoal(goal);
+    }
+
+    // 3.5 Paired Spatial Portals (零门槛成对星门：同一对使用同色光环标识互穿跃迁)
+    if (this.level.portals && this.level.portals.length > 0) {
+      const portalColors = ['#38BDF8', '#C084FC'];
+      const markersParent = this.getMarkersParent();
+      this.level.portals.forEach((pair, pIdx) => {
+        const ringHex = portalColors[pIdx % portalColors.length];
+        const ringCol = this.hex(ringHex);
+        [pair.a, pair.b].forEach((cellPos, sideIdx) => {
+          const portalNode = new Node(`Portal_${pIdx}_${sideIdx}`);
+          portalNode.layer = Layers.Enum.UI_2D;
+          portalNode.setParent(markersParent);
+          portalNode.setPosition(this.gridToLocal(cellPos).add3f(0, 0, 5));
+          let pt = portalNode.getComponent(UITransform);
+          if (!pt) pt = portalNode.addComponent(UITransform);
+          pt.setContentSize(88, 88);
+          const pg = portalNode.addComponent(Graphics);
+
+          pg.fillColor = new Color(ringCol.r, ringCol.g, ringCol.b, 38);
+          pg.circle(0, 0, 34);
+          pg.fill();
+          pg.strokeColor = ringCol;
+          pg.lineWidth = 2.8;
+          pg.circle(0, 0, 31);
+          pg.stroke();
+          pg.strokeColor = this.hex('#E0F2FE');
+          pg.lineWidth = 1.6;
+          pg.circle(0, 0, 19);
+          pg.stroke();
+          pg.fillColor = this.hex('#FFFFFF');
+          pg.circle(0, 0, 5.5);
+          pg.fill();
+
+          this.createCellMarkerLabel(portalNode, 'PortalText', '星门', '#FFFFFF', '#0369A1', new Vec3(0, -28, 1));
+          if (!this.powerSaveMode) {
+            tween(portalNode)
+              .to(1.25, { scale: new Vec3(1.06, 1.06, 1) }, { easing: 'sineInOut' })
+              .to(1.25, { scale: new Vec3(0.96, 0.96, 1) }, { easing: 'sineInOut' })
+              .union()
+              .repeatForever()
+              .start();
+          }
+        });
+      });
     }
 
     for (const bonusCell of this.getActiveBonusCells()) {
@@ -2808,9 +3008,21 @@ export class GameRoot extends Component {
     if (!this.grid) {
       return;
     }
+    const animateEntrance = this.usedMoves === 0 && !this.powerSaveMode;
     this.grid.forEachCell((pos, tile) => {
       if (tile) {
         this.renderTile(pos, tile);
+        if (animateEntrance) {
+          const tileNode = this.tileNodes.get(this.key(pos));
+          if (tileNode && tileNode.isValid) {
+            const delay = Math.min(0.22, (pos.row + pos.col) * 0.018);
+            tileNode.setScale(new Vec3(0.86, 0.86, 1));
+            tween(tileNode)
+              .delay(delay)
+              .to(0.16, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' })
+              .start();
+          }
+        }
       }
     });
     if (this.markersRoot && this.markersRoot.isValid && this.boardRoot) {
@@ -2818,7 +3030,7 @@ export class GameRoot extends Component {
     }
   }
 
-  private renderTile(pos: GridPos, tile: TileInstance): void {
+  private renderTile(pos: GridPos, tile: TileInstance, spinDeltaAngle = 0): void {
     if (!this.boardRoot) {
       return;
     }
@@ -2846,13 +3058,13 @@ export class GameRoot extends Component {
       : (isLocked
         ? this.hex('#214E7D')
         : (tile.type === 'curve' ? this.hex('#18486B') : (tile.type === 'cross' ? this.hex('#223E78') : this.hex('#1B487A'))));
-    ((housingCol as any)).a = isLit ? 225 : (isLocked ? 210 : (faded ? 56 : 145));
+    ((housingCol as any)).a = isLit ? 232 : (isLocked ? 210 : (faded ? 42 : 124));
 
     const rimCol = isLit
       ? this.hex('#FDE047')
       : (isLocked ? this.hex('#E2E8F0') : this.tileColor(tile.type));
     if (!isLit && !isLocked) {
-      ((rimCol as any)).a = faded ? 48 : 130;
+      ((rimCol as any)).a = faded ? 38 : 108;
     }
 
     if (isLit) {
@@ -2886,6 +3098,15 @@ export class GameRoot extends Component {
       graphics.fill();
     }
     this.tileNodes.set(key, node);
+
+    if (spinDeltaAngle !== 0 && !this.powerSaveMode) {
+      node.angle = spinDeltaAngle;
+      node.setScale(new Vec3(0.92, 0.92, 1));
+      tween(node)
+        .to(0.11, { angle: 0, scale: new Vec3(1.06, 1.06, 1) }, { easing: 'cubicOut' })
+        .to(0.06, { scale: new Vec3(1.0, 1.0, 1) }, { easing: 'sineOut' })
+        .start();
+    }
 
     if (this.markersRoot && this.markersRoot.isValid) {
       this.markersRoot.setSiblingIndex(Math.max(0, this.boardRoot.children.length - 1));
@@ -2929,22 +3150,34 @@ export class GameRoot extends Component {
     graphics.circle(0, 0, 31);
     graphics.stroke();
 
-    // 3. 圣所王冠星钻核心
-    graphics.fillColor = this.hex('#FDE047');
-    graphics.moveTo(0, 20);
-    graphics.lineTo(-14, 0);
-    graphics.lineTo(0, -20);
-    graphics.lineTo(14, 0);
-    graphics.close();
-    graphics.fill();
+    // 3. 圣所王冠星钻核心（独立微旋子节点，静谧感 + 不与近距共鸣缩放冲突）
+    const crownNode = new Node('GoalCrown');
+    crownNode.layer = Layers.Enum.UI_2D;
+    crownNode.setParent(node);
+    crownNode.setPosition(new Vec3(0, 0, 1));
+    const cg = crownNode.addComponent(Graphics);
+    cg.fillColor = this.hex('#FDE047');
+    cg.moveTo(0, 19);
+    cg.lineTo(-13, 0);
+    cg.lineTo(0, -19);
+    cg.lineTo(13, 0);
+    cg.close();
+    cg.fill();
 
-    graphics.strokeColor = this.hex('#FFFFFF');
-    graphics.lineWidth = 2.0;
-    graphics.stroke();
+    cg.strokeColor = this.hex('#FFFFFF');
+    cg.lineWidth = 1.8;
+    cg.stroke();
 
-    graphics.fillColor = this.hex('#FFFFFF');
-    graphics.circle(0, 0, 6);
-    graphics.fill();
+    cg.fillColor = this.hex('#FFFFFF');
+    cg.circle(0, 0, 5.5);
+    cg.fill();
+
+    if (!this.powerSaveMode) {
+      tween(crownNode)
+        .by(8.0, { angle: -360 })
+        .repeatForever()
+        .start();
+    }
 
     const badgeBg = goal.color === 'red' ? '#E11D48' : (goal.color === 'blue' ? '#0284C7' : '#D97706');
     this.createCellMarkerLabel(node, 'GoalText', goal.required ? '灯塔' : '终点', '#FFFFFF', badgeBg, new Vec3(0, -30, 1));
@@ -3833,7 +4066,7 @@ export class GameRoot extends Component {
         WeChatService.vibrateShort('light');
         CrystalAudioService.playRotatePlink();
         this.grid.setTile(this.selectedPlacedPos, rotated);
-        this.renderTile(this.selectedPlacedPos, rotated);
+        this.renderTile(this.selectedPlacedPos, rotated, 90);
         this.setSelectedPlacedPos(this.selectedPlacedPos);
         this.currentBulletTime = Math.min(this.maxBulletTime, this.currentBulletTime + 0.6);
         this.redrawBulletTimeMeter();
@@ -3925,22 +4158,13 @@ export class GameRoot extends Component {
     const updatedTile: TileInstance = { ...tile, rotation: nextRot };
     this.grid.setTile(pos, updatedTile);
     this.usedMoves++;
-    this.renderTile(pos, updatedTile);
+    this.renderTile(pos, updatedTile, 90);
     this.setSelectedPlacedPos(pos);
     WeChatService.vibrateShort('light');
 
     this.updateRoutePreviewLine();
     this.updateLabels();
     this.pulseRotateButton();
-
-    const tileKey = this.key(pos);
-    const node = this.tileNodes.get(tileKey);
-    if (node) {
-      tween(node)
-        .to(0.06, { scale: new Vec3(1.18, 1.18, 1) }, { easing: 'quadOut' })
-        .to(0.08, { scale: new Vec3(1.0, 1.0, 1) }, { easing: 'quadIn' })
-        .start();
-    }
 
     if (!this.isRouteCurrentlyConnected()) {
       if (isStraightType(tile.type)) {
@@ -3955,7 +4179,7 @@ export class GameRoot extends Component {
 
   private isRouteCurrentlyConnected(): boolean {
     if (!this.grid || !this.runner || !this.level) return false;
-    return RouteSimulator.simulate(this.grid, this.runner, this.level.goals).success;
+    return this.simulateRoute().success;
   }
 
   private selectCard(index: number): void {
@@ -4061,7 +4285,7 @@ export class GameRoot extends Component {
       return;
     }
     this.clearNode(this.previewRoot);
-    const preview = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+    const preview = this.simulateRoute();
     const node = new Node('LivePreviewLine');
     node.layer = Layers.Enum.UI_2D;
     node.setParent(this.previewRoot);
@@ -4177,7 +4401,8 @@ export class GameRoot extends Component {
       }
     }
     if (isConnected && !this.lastPreviewConnected && this.usedMoves > 0) {
-      CrystalAudioService.playStepChime(10);
+      CrystalAudioService.playConnectSparkle();
+      WeChatService.vibrateShort('light');
     }
     this.lastPreviewLitCount = nextIlluminated.size;
     this.lastPreviewConnected = isConnected;
@@ -4189,27 +4414,18 @@ export class GameRoot extends Component {
     ((outerCol as any)).a = isConnected ? (allStarsLit ? 220 : 185) : 135;
     graphics.strokeColor = outerCol;
     graphics.lineWidth = isConnected ? (allStarsLit ? 22 : 18) : 12;
-    graphics.moveTo(start.x, start.y);
-    for (const pathNode of routePoints) {
-      const point = this.getRouteAnchor(pathNode);
-      graphics.lineTo(point.x, point.y);
-    }
-    graphics.stroke();
+    this.strokeRouteSegments(graphics, start, routePoints);
 
     // 2. High-intensity Core Stream
     const coreCol = isConnected ? this.hex('#FFFFFF') : this.hex('#E0F2FE');
     graphics.strokeColor = coreCol;
     graphics.lineWidth = isConnected ? 6.5 : 4;
-    graphics.moveTo(start.x, start.y);
-    for (const pathNode of routePoints) {
-      const point = this.getRouteAnchor(pathNode);
-      graphics.lineTo(point.x, point.y);
-    }
-    graphics.stroke();
+    this.strokeRouteSegments(graphics, start, routePoints);
 
-    // 3. Tip Photon Spark
+    // 3. Tip Photon Spark (+ "差一步接通" whisper ring on rotatable tip adjacent to goal)
     if (routePoints.length > 0) {
-      const tipPos = this.getRouteAnchor(routePoints[routePoints.length - 1]);
+      const tipCell = routePoints[routePoints.length - 1];
+      const tipPos = this.getRouteAnchor(tipCell);
       const lastPathNode = preview.path[preview.path.length - 1];
       const isBlocked = lastPathNode?.result === 'blocked';
       graphics.fillColor = isBlocked
@@ -4217,7 +4433,38 @@ export class GameRoot extends Component {
         : (isConnected ? this.hex('#FDE047') : this.hex('#38BDF8'));
       graphics.circle(tipPos.x, tipPos.y, isConnected ? 11 : 7.5);
       graphics.fill();
+
+      if (!isConnected && !isBlocked && this.runner.state === 'IDLE') {
+        const distToGoal = this.distanceToNearestGoal(tipCell, this.level.goals);
+        const tipTile = this.grid.getTile(tipCell);
+        if (distToGoal === 1 && tipTile && !tipTile.locked && resolveTileConfig(tipTile).rotatable) {
+          const tipLocal = this.gridToLocal(tipCell);
+          graphics.strokeColor = new Color(253, 224, 71, 150);
+          graphics.lineWidth = 2.4;
+          graphics.circle(tipLocal.x, tipLocal.y, this.tileWidth * 0.42);
+          graphics.stroke();
+        }
+      }
     }
+
+    // 3.2 Quiet flowing pearl beads gliding smoothly along contiguous segments (skipping portal jumps)
+    const flowSegs: Array<[Vec3, Vec3]> = [];
+    let prevPt = start;
+    for (const p of routePoints) {
+      const pt = this.getRouteAnchor(p);
+      if (!(p as PathNode).teleported) {
+        flowSegs.push([prevPt, pt]);
+      }
+      prevPt = pt;
+    }
+    this.previewFlowSegments = flowSegs;
+    this.previewFlowConnected = isConnected;
+    const beadNode = new Node('FlowBeads');
+    beadNode.layer = Layers.Enum.UI_2D;
+    beadNode.setParent(this.previewRoot);
+    beadNode.setPosition(new Vec3(0, 0, 2));
+    this.flowBeadsGraphics = beadNode.addComponent(Graphics);
+    this.updateFlowBeads(0);
 
     // 3.5. 分光双色流光 (Secondary Golden Prism Beam)
     if (preview.secondaryPath && preview.secondaryPath.length > 0) {
@@ -4309,6 +4556,7 @@ export class GameRoot extends Component {
       this.cancelAutoLaunch();
     }
     this.updateLabels();
+    this.checkStuckHintNudge(isConnected);
   }
 
   private renderPreview(cell: GridPos | null, tile: TileInstance): void {
@@ -4317,7 +4565,7 @@ export class GameRoot extends Component {
       return;
     }
 
-    const preview = RouteSimulator.simulate(this.grid, this.runner, this.level.goals, { ...cell, tile });
+    const preview = this.simulateRoute({ ...cell, tile });
     const node = new Node('PreviewLine');
     node.layer = Layers.Enum.UI_2D;
     node.setParent(this.previewRoot);
@@ -4382,6 +4630,18 @@ export class GameRoot extends Component {
       return;
     } else if (directGoal) {
       this.handleDead('光的颜色不匹配');
+      return;
+    }
+
+    const portalExit = this.getPortalExit(next);
+    if (portalExit) {
+      this.runner.row = portalExit.row;
+      this.runner.col = portalExit.col;
+      this.collectBonusAt(next);
+      this.collectBonusAt(portalExit);
+      this.afterRunnerStep();
+      CrystalAudioService.playStepChime(this.runnerStepCount);
+      this.teleportRunnerVisual(next, portalExit);
       return;
     }
 
@@ -4596,6 +4856,31 @@ export class GameRoot extends Component {
     this.setStatus(`流派连锁 x${this.skillComboCount}！特殊水晶组合越多，通关结算越香。`);
   }
 
+  private teleportRunnerVisual(enterPos: GridPos, exitPos: GridPos): void {
+    if (!this.runnerNode || !this.runnerRoot) {
+      return;
+    }
+    this.isResolving = true;
+    const enterLocal = this.gridToLocal(enterPos).add3f(0, 0, 10);
+    const exitLocal = this.gridToLocal(exitPos).add3f(0, 0, 10);
+    const warpCol = this.hex('#38BDF8');
+
+    tween(this.runnerNode)
+      .to(0.04, { position: enterLocal, scale: new Vec3(0.28, 0.28, 1) }, { easing: 'quadIn' })
+      .call(() => {
+        if (!this.powerSaveMode) {
+          this.spawnLandingRipple(enterLocal, warpCol);
+          this.spawnLandingRipple(exitLocal, this.hex('#E0F2FE'));
+        }
+        this.runnerNode?.setPosition(exitLocal);
+      })
+      .to(0.05, { scale: new Vec3(1.0, 1.0, 1) }, { easing: 'backOut' })
+      .call(() => {
+        this.isResolving = false;
+      })
+      .start();
+  }
+
   private moveRunnerVisual(pos: GridPos, onDone: () => void): void {
     if (!this.runnerNode || !this.runnerRoot) {
       onDone();
@@ -4771,20 +5056,23 @@ export class GameRoot extends Component {
       const dailyScore = Math.floor(score);
       ProfileManager.updateDailyChallengeBest(dateKey, dailyScore, this.usedMoves);
       ProfileManager.recordLevelResult(this.level.id, true, this.usedMoves);
+      const streak = ProfileManager.incrementWinStreak();
       const engagementSummary = this.applyEngagementSuccessRewards(Math.min(3, this.calculateStars()));
       const leaderboard = CloudGameService.submitDailyChallenge(dateKey, dailyScore, this.usedMoves);
       AnalyticsService.track('daily_success', { levelId: this.level.id, score: dailyScore, moves: this.usedMoves, beatPercent: leaderboard.beatPercent });
       const reward = this.usedMoves <= this.level.recommendedMoves ? 80 : 50;
-      const totalReward = reward + this.pendingBonusDiamonds;
+      const streakBonus = streak >= 2 ? Math.round(reward * 0.25) : 0;
+      const totalReward = reward + this.pendingBonusDiamonds + streakBonus;
       ProfileManager.addDiamonds(totalReward);
       this.triggerVictoryShockwave();
       const estGlobalBeat = Math.min(99, Math.max(55, 96 - Math.max(0, this.usedMoves - 4) * 4));
       const beatLabel = leaderboard.beatPercent > 0 ? leaderboard.beatPercent : estGlobalBeat;
-      this.setStatus(`每日一束光完成！${this.usedMoves} 步（超越 ${beatLabel}% 玩家），晶核 +${totalReward} 💎。${engagementSummary}`);
+      const streakTag = streak >= 2 ? ` 🔥连胜x${streak}` : '';
+      this.setStatus(`每日一束光完成！${this.usedMoves} 步（超越 ${beatLabel}% 玩家）${streakTag}，晶核 +${totalReward} 💎。${engagementSummary}`);
       this.updateLabels();
-      WeChatService.showToast(`每日一束光通关 +${totalReward} 晶核`, 'success');
+      WeChatService.showToast(`每日一束光通关 +${totalReward} 晶核${streakTag}`, 'success');
       if (this.onShowVictoryPosterCallback) {
-        this.onShowVictoryPosterCallback(this.level.id, this.level.name, Math.min(3, this.calculateStars()), this.usedMoves);
+        this.onShowVictoryPosterCallback(this.level.id, this.level.name, Math.min(3, this.calculateStars()), this.usedMoves, false);
       }
       return;
     }
@@ -4809,10 +5097,17 @@ export class GameRoot extends Component {
     const stars = this.calculateStars();
     ProfileManager.recordLevelResult(this.level.id, true, this.usedMoves);
     ProfileManager.recordJourneyStars(this.level.id, stars);
+    const streak = ProfileManager.incrementWinStreak();
+    let earnedFreeHint = false;
+    if (streak > 0 && streak % 3 === 0) {
+      ProfileManager.addFreeHints(1);
+      earnedFreeHint = true;
+    }
     const engagementSummary = this.applyEngagementSuccessRewards(stars);
-    AnalyticsService.track('level_success', { levelId: this.level.id, stars, moves: this.usedMoves, assist: !!this.residualAssistId });
+    AnalyticsService.track('level_success', { levelId: this.level.id, stars, moves: this.usedMoves, assist: !!this.residualAssistId, streak });
     const reward = stars * 20;
-    ProfileManager.addDiamonds(reward + this.pendingBonusDiamonds);
+    const streakBonus = streak >= 2 ? Math.round(reward * 0.25) : 0;
+    ProfileManager.addDiamonds(reward + this.pendingBonusDiamonds + streakBonus);
     ProfileManager.setLevelProgress(this.levelIndex + 1);
 
     let assistBonus = 0;
@@ -4825,7 +5120,12 @@ export class GameRoot extends Component {
     this.triggerVictoryShockwave();
     this.unlockMetaTitles(stars);
     const beatPercent = this.estimateFriendBeatPercent(stars, this.usedMoves);
-    this.setStatus(`通关！${stars} 星，晶核 +${reward + this.pendingBonusDiamonds + assistBonus} 💎，击败 ${beatPercent}% 好友！${engagementSummary}`);
+    const streakTag = streak >= 2 ? ` · 🔥连胜x${streak}` : '';
+    const totalWon = reward + this.pendingBonusDiamonds + streakBonus + assistBonus;
+    this.setStatus(`通关！${stars} 星${streakTag}，晶核 +${totalWon} 💎，击败 ${beatPercent}% 好友！${engagementSummary}`);
+    if (earnedFreeHint) {
+      WeChatService.showToast(`🔥 ${streak}连胜护身符：赠免费「💡提示」x1`, 'success');
+    }
     this.updateLabels();
     if (assistBonus > 0) {
       WeChatService.showToast('助攻成功！额外获得 80 💎', 'success');
@@ -4846,9 +5146,10 @@ export class GameRoot extends Component {
       this.playVictoryPathSweep();
     }
     const isChapterEnd = (this.levelIndex + 1) % 5 === 0;
+    const hasStarCores = (this.level.starCores?.length ?? 0) > 0;
     const showPoster = () => {
       if (this.onShowVictoryPosterCallback && this.level) {
-        this.onShowVictoryPosterCallback(this.level.id, this.level.name, stars, this.usedMoves);
+        this.onShowVictoryPosterCallback(this.level.id, this.level.name, stars, this.usedMoves, !isChapterEnd, hasStarCores);
       }
     };
     if (isChapterEnd) {
@@ -4875,7 +5176,7 @@ export class GameRoot extends Component {
 
   private playVictoryPathSweep(): void {
     if (!this.grid || !this.runner || !this.level) return;
-    const sim = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+    const sim = this.simulateRoute();
     const pts = sim.path.slice(0, 14);
     pts.forEach((p, idx) => {
       this.scheduleOnce(() => {
@@ -5195,7 +5496,7 @@ export class GameRoot extends Component {
     if (!this.level || !this.runner || !this.grid) {
       return;
     }
-    const preview = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+    const preview = this.simulateRoute();
     const last = preview.path[preview.path.length - 1];
     const near = last ? this.distanceToNearestGoal(last, this.level.goals) <= 2 : false;
     if (near && this.flowEnergy > 0) {
@@ -5214,10 +5515,13 @@ export class GameRoot extends Component {
     }
     WeChatService.vibrateShort('heavy');
     this.runner.state = 'DEAD';
-    const preview = this.grid && this.level ? RouteSimulator.simulate(this.grid, this.runner, this.level.goals) : null;
+    const preview = this.grid && this.level ? this.simulateRoute() : null;
     this.lastFailureInsight = EngagementService.analyzeFailure(reason, this.runner, this.level?.goals ?? [], preview?.path ?? []);
     this.showFailureReplayMarker(this.lastFailureInsight.missingCell ?? null);
     ProfileManager.recordLevelResult(this.level?.id ?? this.levelIndex + 1, false, this.usedMoves, reason);
+    if (!this.isEndlessMode) {
+      ProfileManager.resetWinStreak();
+    }
     AnalyticsService.track('level_fail', { levelId: this.level?.id ?? 0, moves: this.usedMoves, reason, grade: this.lastFailureInsight.grade, daily: this.isDailyChallenge, endless: this.isEndlessMode });
     this.setStatus(`${this.lastFailureInsight.grade}：${reason}。${this.lastFailureInsight.rescueText}`);
     this.updateLabels();
@@ -5333,7 +5637,7 @@ export class GameRoot extends Component {
     if (!this.level || !this.runner || !this.grid) {
       return false;
     }
-    const preview = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+    const preview = this.simulateRoute();
     const last = preview.path[preview.path.length - 1];
     return last ? this.distanceToNearestGoal(last, this.level.goals) <= 2 : false;
   }
@@ -5375,7 +5679,70 @@ export class GameRoot extends Component {
     if (pos.row === this.runner.row && pos.col === this.runner.col) {
       return false;
     }
+    if (this.isPortalCell(pos)) {
+      return false;
+    }
     return !this.findGoal(pos, this.level?.goals ?? []);
+  }
+
+  private simulateRoute(overrideTile?: GridPos & { tile: TileInstance }) {
+    return RouteSimulator.simulate(this.grid!, this.runner!, this.level!.goals, overrideTile, this.level?.portals);
+  }
+
+  private isPortalCell(pos: GridPos): boolean {
+    return this.getPortalExit(pos) !== null;
+  }
+
+  private getPortalExit(pos: GridPos): GridPos | null {
+    const portals = this.level?.portals;
+    if (!portals || portals.length === 0) return null;
+    for (const p of portals) {
+      if (p.a.row === pos.row && p.a.col === pos.col) return p.b;
+      if (p.b.row === pos.row && p.b.col === pos.col) return p.a;
+    }
+    return null;
+  }
+
+  private strokeRouteSegments(graphics: Graphics, start: Vec3, routePoints: PathNode[]): void {
+    graphics.moveTo(start.x, start.y);
+    for (const pathNode of routePoints) {
+      const point = this.getRouteAnchor(pathNode);
+      if (pathNode.teleported) {
+        graphics.moveTo(point.x, point.y);
+      } else {
+        graphics.lineTo(point.x, point.y);
+      }
+    }
+    graphics.stroke();
+  }
+
+  private syncConstellationStripOpacity(alpha: number): void {
+    const strip = this.constellationLabel?.node?.parent;
+    if (!strip || !strip.isValid) return;
+    let op = strip.getComponent(UIOpacity);
+    if (!op) op = strip.addComponent(UIOpacity);
+    op.opacity = alpha;
+  }
+
+  private checkStuckHintNudge(isConnected: boolean): void {
+    if (this.stuckHintShown || isConnected || !this.level || !this.runner || this.runner.state !== 'IDLE') {
+      return;
+    }
+    if (this.usedMoves < this.level.recommendedMoves + 6) {
+      return;
+    }
+    this.stuckHintShown = true;
+    WeChatService.showToast('✨ 卡住啦？点左下角「💡 提示」可一键校准', 'none');
+    if (this.hintButtonNode && this.hintButtonNode.isValid && !this.powerSaveMode) {
+      tween(this.hintButtonNode).stop();
+      this.hintButtonNode.setScale(new Vec3(1, 1, 1));
+      tween(this.hintButtonNode)
+        .to(0.28, { scale: new Vec3(1.1, 1.1, 1) }, { easing: 'sineOut' })
+        .to(0.28, { scale: new Vec3(1, 1, 1) }, { easing: 'sineIn' })
+        .to(0.28, { scale: new Vec3(1.1, 1.1, 1) }, { easing: 'sineOut' })
+        .to(0.28, { scale: new Vec3(1, 1, 1) }, { easing: 'sineIn' })
+        .start();
+    }
   }
 
   private uiToGrid(uiX: number, uiY: number): GridPos | null {
@@ -5412,7 +5779,7 @@ export class GameRoot extends Component {
     return this.gridToLocal(pos);
   }
 
-  private getDrawableRoutePoints(path: GridPos[]): GridPos[] {
+  private getDrawableRoutePoints<T extends GridPos>(path: T[]): T[] {
     if (!this.runner || path.length === 0) {
       return path;
     }
@@ -5920,7 +6287,7 @@ export class GameRoot extends Component {
     if (!this.grid || !this.runner || !this.level) {
       return false;
     }
-    const preview = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+    const preview = this.simulateRoute();
     return preview.path.length > 0 && preview.path[0].result === 'goal';
   }
 
@@ -5998,13 +6365,17 @@ export class GameRoot extends Component {
       } else if (this.isEndlessMode) {
         this.constellationLabel.string = `✦ 无尽星海 · 当前光能 ${this.endlessScore} · 破障锤 x${this.hammerCharges}`;
       } else {
-        const chapterNames = ['天鹅座', '灵鹿座', '星鲸座', '天琴座', '凤凰座', '苍穹座'];
-        const chapterIdx = Math.floor(this.levelIndex / 5);
+        const chapterNames = ['极光冰原', '幻彩星港', '日冕晨光'];
+        const chapterIdx = Math.floor(this.levelIndex / 10);
         const chapterName = chapterNames[chapterIdx % chapterNames.length];
-        const stageInChapter = (this.levelIndex % 5) + 1;
+        const stageInChapter = (this.levelIndex % 10) + 1;
         this.constellationLabel.string = totalStars > 0
-          ? `✦ ${chapterName}(${stageInChapter}/5) · 1★通关 · 2★收星核 · 3★全收集`
-          : `✦ ${chapterName}(${stageInChapter}/5) · 1★通关 · 2★≤${this.level.recommendedMoves + 4}步 · 3★≤${this.level.recommendedMoves + 2}步`;
+          ? `✦ ${chapterName}(${stageInChapter}/10) · 1★通关 · 2★收星核 · 3★全收集`
+          : `✦ ${chapterName}(${stageInChapter}/10) · 1★通关 · 2★≤${this.level.recommendedMoves + 4}步 · 3★≤${this.level.recommendedMoves + 2}步`;
+      }
+      if (this.usedMoves >= 1 && !this.constellationFaded) {
+        this.constellationFaded = true;
+        this.syncConstellationStripOpacity(88);
       }
     }
 
@@ -6089,7 +6460,7 @@ export class GameRoot extends Component {
       if (++attempts > maxAttempts) {
         return false;
       }
-      const earlyRes = RouteSimulator.simulate(this.grid!, this.runner!, this.level!.goals);
+      const earlyRes = this.simulateRoute();
       if (earlyRes.success) {
         return true;
       }
@@ -6151,7 +6522,7 @@ export class GameRoot extends Component {
       if (!t || t.locked) return false;
       return t.rotation !== s.correctRot;
     });
-    const fallbackSteps = misaligned ? [] : this.bfsSolveAllGoals(this.runner, this.level.goals, new Set(), this.grid.rows, this.grid.cols);
+    const fallbackSteps = misaligned ? [] : this.bfsSolveAllGoals(this.runner, this.level.goals, new Set(), this.grid.rows, this.grid.cols, this.level.portals);
     const targetPos = misaligned
       ? { row: misaligned.row, col: misaligned.col }
       : (solSteps[0]
@@ -6246,7 +6617,7 @@ export class GameRoot extends Component {
     const tier = ProfileManager.nextHintTier(this.level?.id ?? this.levelIndex + 1);
     const runHint = (autoFixCount: number) => {
       if (!this.grid || !this.level || !this.runner) return;
-      const preview = RouteSimulator.simulate(this.grid, this.runner, this.level.goals);
+      const preview = this.simulateRoute();
       if (preview.success) {
         WeChatService.showToast('光路已接通，点击下方即可冲关！', 'success');
         return;
@@ -6259,7 +6630,7 @@ export class GameRoot extends Component {
         for (const [r, c] of this.level.obstacles ?? []) {
           obstacleSet.add(`${r}:${c}`);
         }
-        const bfsSteps = this.bfsSolveAllGoals(this.level.start, this.level.goals, obstacleSet, this.grid.rows, this.grid.cols);
+        const bfsSteps = this.bfsSolveAllGoals(this.level.start, this.level.goals, obstacleSet, this.grid.rows, this.grid.cols, this.level.portals);
         solSteps = bfsSteps.map((s) => {
           const t = s.inDir === s.outDir ? 'straight' as TileType : 'curve' as TileType;
           let rot = 0;
@@ -6300,7 +6671,7 @@ export class GameRoot extends Component {
           if (!curTile) return;
           const fixedTile: TileInstance = { ...curTile, type: step.type, rotation: step.correctRot };
           this.grid?.setTile(pos, fixedTile);
-          this.renderTile(pos, fixedTile);
+          this.renderTile(pos, fixedTile, 90);
           if (!this.powerSaveMode) {
             this.spawnLandingRipple(this.gridToLocal(pos).add3f(0, 0, 10), this.hex('#FDE047'));
           }
@@ -6361,6 +6732,12 @@ export class GameRoot extends Component {
 
     if (tier <= 1) {
       runHint(0);
+      return;
+    }
+
+    if (ProfileManager.consumeFreeHint()) {
+      WeChatService.showToast('🔥 使用连胜护身符：免费校准 2 块水晶！', 'success');
+      runHint(2);
       return;
     }
 

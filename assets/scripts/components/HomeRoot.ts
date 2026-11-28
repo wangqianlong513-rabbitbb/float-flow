@@ -241,13 +241,13 @@ export class HomeRoot extends Component {
     const eBorder = this.currentTheme === 2 ? palette.violet : palette.blue;
     const eBg = palette.panelSoft;
 
-    // 1. 设置齿轮按钮 (X = -272, 宽度 110, 避让微信右上角浮标)
-    const settingsBtn = this.createNode('SettingsBtn', new Vec3(-272, 0, 0), topBar);
-    this.ensureTransform(settingsBtn, 110, 54);
+    // 1. 设置齿轮按钮 (整体左移并收窄，右侧完全避开微信胶囊与「更多游戏」浮标)
+    const settingsBtn = this.createNode('SettingsBtn', new Vec3(-290, 0, 0), topBar);
+    this.ensureTransform(settingsBtn, 102, 54);
     const sg = settingsBtn.addComponent(Graphics);
     sg.fillColor = this.hex(dBg);
     ((sg.fillColor) as any).a = 210;
-    sg.roundRect(-55, -27, 110, 54, 27);
+    sg.roundRect(-51, -27, 102, 54, 27);
     sg.fill();
     const borderCol = this.hex(dBorder);
     borderCol.a = 120;
@@ -258,14 +258,14 @@ export class HomeRoot extends Component {
     // Top highlight specular line
     sg.strokeColor = new Color(255, 255, 255, 80);
     sg.lineWidth = 1.2;
-    sg.moveTo(-36, 23);
-    sg.lineTo(36, 23);
+    sg.moveTo(-34, 23);
+    sg.lineTo(34, 23);
     sg.stroke();
 
     // Draw settings gear icon
-    this.drawGearIcon(sg, -25, 0, 9);
+    this.drawGearIcon(sg, -24, 0, 9);
 
-    this.createLabel(settingsBtn, 'Icon', new Vec3(14, 1, 0), '设置', 20, '#FFFFFF', 64, 42);
+    this.createLabel(settingsBtn, 'Icon', new Vec3(13, 1, 0), '设置', 19, '#FFFFFF', 60, 40);
 
     this.addClick(settingsBtn, () => {
       console.log('[HomeRoot] Click Settings');
@@ -273,12 +273,12 @@ export class HomeRoot extends Component {
     });
 
     const profile = ProfileManager.getProfile();
-    // 2. 晶核资源胶囊 (X = -134, 宽度 146)
-    const diamondPill = this.createResourcePill(topBar, 'DiamondPill', new Vec3(-134, 0, 0), `${profile.diamonds} +`, dBorder, dBg, 146, 'diamond');
+    // 2. 晶核资源胶囊 (X = -156, 宽度 136)
+    const diamondPill = this.createResourcePill(topBar, 'DiamondPill', new Vec3(-156, 0, 0), `${profile.diamonds} +`, dBorder, dBg, 136, 'diamond');
     this.addClick(diamondPill, () => this.showWelfareCenter());
 
-    // 3. 能量资源胶囊 (X = 20, 宽度 146, 最右侧边缘 +93，彻底避开右上角微信悬浮入口)
-    const energyPill = this.createResourcePill(topBar, 'EnergyPill', new Vec3(20, 0, 0), `${profile.energy}/10 +`, eBorder, eBg, 146, 'energy');
+    // 3. 能量资源胶囊 (X = -10, 宽度 132, 最右侧边缘 +56，彻底避开右上角微信胶囊与悬浮更多游戏)
+    const energyPill = this.createResourcePill(topBar, 'EnergyPill', new Vec3(-10, 0, 0), `${profile.energy}/10 +`, eBorder, eBg, 132, 'energy');
     this.addClick(energyPill, () => this.showWelfareCenter());
   }
 
@@ -792,8 +792,42 @@ export class HomeRoot extends Component {
     const chapterName = currentLevel <= 10 ? '极光冰原' : (currentLevel <= 20 ? '幻彩星港' : '日冕晨光');
 
     const decor = profile.islandDecor || [];
+    // Auto-unlock island decor milestones cleanly when star/level thresholds are met
+    const totalStars = profile.totalStars || 0;
+    const milestones: Array<[number, string]> = [
+      [10, 'decor_lighthouse'],
+      [25, 'decor_star_tree'],
+      [45, 'decor_cafe'],
+    ];
+    for (const [starReq, decorId] of milestones) {
+      if (totalStars >= starReq && !decor.includes(decorId)) {
+        ProfileManager.addIslandDecor(decorId);
+        decor.push(decorId);
+      }
+    }
     this.drawIslandDecor(g, decor);
-    this.createLabel(islandRoot, 'IslandHint', new Vec3(0, -172, 2), `✦ ${chapterName} · 点击浮岛选择关卡 ✦`, 17, '#BAE6FD', 380, 30);
+    this.createLabel(islandRoot, 'IslandHint', new Vec3(0, -166, 2), `✦ ${chapterName} · 点击浮岛选择关卡 ✦`, 17, '#BAE6FD', 380, 28);
+
+    // 显性浮岛星愿装扮进度条
+    const nextDecor = !decor.includes('decor_lighthouse')
+      ? { name: '迷你灯塔', target: 10 }
+      : (!decor.includes('decor_star_tree')
+        ? { name: '星核树', target: 25 }
+        : (!decor.includes('decor_cafe') ? { name: '浮岛咖啡馆', target: 45 } : null));
+    const wishText = nextDecor
+      ? `★ 浮岛星愿 ${Math.min(totalStars, nextDecor.target)}/${nextDecor.target} · 点亮【${nextDecor.name}】`
+      : '★ 浮岛全装扮已点亮 · 璀璨满园';
+    const wishNode = this.createNode('IslandWishPill', new Vec3(0, -196, 2), islandRoot);
+    this.ensureTransform(wishNode, 340, 24);
+    const wg = wishNode.addComponent(Graphics);
+    wg.fillColor = new Color(10, 26, 52, 165);
+    wg.roundRect(-170, -12, 340, 24, 12);
+    wg.fill();
+    const wishRatio = nextDecor ? Math.max(0.08, Math.min(1, totalStars / nextDecor.target)) : 1;
+    wg.fillColor = new Color(253, 224, 71, 55);
+    wg.roundRect(-168, -10, 336 * wishRatio, 20, 10);
+    wg.fill();
+    this.createLabel(wishNode, 'WishText', new Vec3(0, 1, 0), wishText, 13, '#FDE68A', 330, 22);
 
     // 7. 浮岛生命力动态系统 (Living Island Dynamics - 核心水晶呼吸、瀑布激沫、悬浮微粒与整岛轻盈浮动)
     if (!this.powerSaveMode) {
@@ -1479,69 +1513,44 @@ export class HomeRoot extends Component {
         .start();
     }
 
-    // 次级模式随主线进度逐步出现，避免新手首屏同时面对全部系统。
-    const endlessUnlocked = profile.levelProgress >= 10;
-    const dailyUnlocked = true;
-    if (endlessUnlocked) {
-      const endlessCard = this.createNode('EndlessCard', new Vec3(0, -56, 0), cardsRoot);
-    this.ensureTransform(endlessCard, 460, 76);
-    const eg = endlessCard.addComponent(Graphics);
-    eg.fillColor = this.hex(eBg);
-    ((eg.fillColor) as any).a = 210;
-    eg.roundRect(-230, -38, 460, 76, 38);
-    eg.fill();
-    
-    const eBorderColor = this.hex(eBorder);
-    eBorderColor.a = 120; // 降低次级按钮描边亮度，不喧宾夺主
-    eg.strokeColor = eBorderColor;
-    eg.lineWidth = 2.0;
-    eg.stroke();
-    
-    // Inner highscore status tag pill
-    eg.fillColor = this.hex('#0A0F24');
-    eg.roundRect(95, -16, 116, 32, 16);
-    eg.fill();
-    eg.strokeColor = eBorderColor;
-    eg.lineWidth = 1.2;
-    eg.stroke();
-
-    // Draw a star/sparkle on eg instead of rocket emoji
-    eg.fillColor = this.hex('#38BDF8');
-    eg.moveTo(-202, -10);
-    eg.lineTo(-199, -2);
-    eg.lineTo(-190, 0);
-    eg.lineTo(-199, 2);
-    eg.lineTo(-202, 10);
-    eg.lineTo(-205, 2);
-    eg.lineTo(-214, 0);
-    eg.lineTo(-205, -2);
-    eg.close();
-    eg.fill();
-
-    this.createLabel(endlessCard, 'Title', new Vec3(-35, 2, 0), '极限挑战 · 无尽模式', 22, '#FFFFFF', 260, 38); // 字体 22
-    this.createLabel(endlessCard, 'Sub', new Vec3(153, 2, 0), `最佳 ${profile.endlessBestStage || 0} 阶`, 16, eBorder, 100, 28); // 字体 16
-
-    this.addClick(endlessCard, () => {
-      console.log('[HomeRoot] Clicked Secondary CTA: Endless Mode!');
-      if (this.onStartEndlessCallback) this.onStartEndlessCallback();
+    // 次级对称双胶囊行 (Y = -28)：左「全部关卡」，右「每日一束光」（零遮挡、呼吸感对齐）
+    const levelMapBtn = this.createNode('QuickLevelSelectBtn', new Vec3(-148, -28, 1), cardsRoot);
+    this.ensureTransform(levelMapBtn, 276, 54);
+    const lmg = levelMapBtn.addComponent(Graphics);
+    lmg.fillColor = this.hex(palette.panelSoft);
+    ((lmg.fillColor) as any).a = 205;
+    lmg.roundRect(-138, -27, 276, 54, 27);
+    lmg.fill();
+    lmg.strokeColor = this.hex(jBorder);
+    ((lmg.strokeColor) as any).a = 140;
+    lmg.lineWidth = 1.6;
+    lmg.roundRect(-138, -27, 276, 54, 27);
+    lmg.stroke();
+    lmg.fillColor = this.hex('#38BDF8');
+    lmg.circle(-108, 0, 7);
+    lmg.fill();
+    this.createLabel(levelMapBtn, 'MapTitle', new Vec3(-28, 1, 0), '全部关卡', 19, '#FFFFFF', 120, 28);
+    this.createLabel(levelMapBtn, 'MapStars', new Vec3(76, 1, 0), `★ ${profile.totalStars || 0}/90`, 15, jBorder, 92, 24);
+    this.addClick(levelMapBtn, () => {
+      WeChatService.vibrateShort('light');
+      if (this.onOpenLevelSelectCallback) this.onOpenLevelSelectCallback();
     });
-    }
 
-    if (dailyUnlocked) {
-    const dailyCard = this.createNode('DailyCard', new Vec3(0, endlessUnlocked ? -136 : -54, 0), cardsRoot);
-    this.ensureTransform(dailyCard, 390, 52);
+    const dailyCard = this.createNode('DailyCard', new Vec3(148, -28, 1), cardsRoot);
+    this.ensureTransform(dailyCard, 276, 54);
     const dg = dailyCard.addComponent(Graphics);
     dg.fillColor = this.hex(this.currentTheme === 2 ? '#1D2A3B' : '#0F172A');
-    ((dg.fillColor) as any).a = 178;
-    dg.roundRect(-195, -26, 390, 52, 26);
+    ((dg.fillColor) as any).a = 190;
+    dg.roundRect(-138, -27, 276, 54, 27);
     dg.fill();
     dg.strokeColor = this.hex('#FDE047');
-    ((dg.strokeColor) as any).a = 150;
-    dg.lineWidth = 1.7;
+    ((dg.strokeColor) as any).a = 145;
+    dg.lineWidth = 1.6;
+    dg.roundRect(-138, -27, 276, 54, 27);
     dg.stroke();
     dg.fillColor = this.hex('#FDE047');
-    ((dg.fillColor) as any).a = 220;
-    dg.circle(-164, 0, 10);
+    ((dg.fillColor) as any).a = 225;
+    dg.circle(-110, 0, 8);
     dg.fill();
     const todayKey = CloudGameService.getTodayKey();
     const hasPlayedDaily = profile.dailyChallengeDate === todayKey && (profile.dailyChallengeBest || 0) > 0;
@@ -1549,20 +1558,20 @@ export class HomeRoot extends Component {
       ? Math.min(99, Math.max(55, 96 - Math.max(0, (profile.dailyChallengeBestMoves || 12) - 4) * 4))
       : 72;
     const dailySub = hasPlayedDaily
-      ? `${profile.dailyChallengeBestMoves || '--'}步 · 胜${dailyBeat}%`
-      : `今日新题 · ${dailyBeat}%过`;
-    this.createLabel(dailyCard, 'Title', new Vec3(-34, 1, 0), '每日一束光', 20, '#FFFFFF', 210, 30);
-    this.createLabel(dailyCard, 'Sub', new Vec3(104, 1, 0), dailySub, 15, '#FDE047', 108, 24);
-    const rankBtn = this.createNode('DailyRankBtn', new Vec3(168, 0, 1), dailyCard);
-    this.ensureTransform(rankBtn, 44, 38);
+      ? `${profile.dailyChallengeBestMoves || '--'}步`
+      : `胜${dailyBeat}%`;
+    this.createLabel(dailyCard, 'Title', new Vec3(-34, 1, 0), '每日一束光', 19, '#FFFFFF', 132, 28);
+    this.createLabel(dailyCard, 'Sub', new Vec3(58, 1, 0), dailySub, 14, '#FDE047', 66, 24);
+    const rankBtn = this.createNode('DailyRankBtn', new Vec3(110, 0, 1), dailyCard);
+    this.ensureTransform(rankBtn, 38, 36);
     const rg = rankBtn.addComponent(Graphics);
     rg.fillColor = this.hex('#14532D');
-    rg.roundRect(-22, -19, 44, 38, 16);
+    rg.roundRect(-19, -18, 38, 36, 15);
     rg.fill();
     rg.strokeColor = this.hex('#86EFAC');
-    rg.lineWidth = 1.8;
+    rg.lineWidth = 1.6;
     rg.stroke();
-    this.createLabel(rankBtn, 'Text', new Vec3(0, 1, 0), '榜', 16, '#FFFFFF', 38, 26);
+    this.createLabel(rankBtn, 'Text', new Vec3(0, 1, 0), '榜', 15, '#FFFFFF', 34, 24);
     rankBtn.on(Node.EventType.TOUCH_END, (event: EventTouch) => {
       event.propagationStopped = true;
       this.showDailyLeaderboard();
@@ -1572,6 +1581,50 @@ export class HomeRoot extends Component {
       AnalyticsService.track('home_start_daily');
       if (this.onStartDailyCallback) this.onStartDailyCallback();
     });
+
+    // 无尽模式随主线进度解锁后出现在最下方 (Y = -106)
+    const endlessUnlocked = profile.levelProgress >= 10;
+    if (endlessUnlocked) {
+      const endlessCard = this.createNode('EndlessCard', new Vec3(0, -106, 0), cardsRoot);
+      this.ensureTransform(endlessCard, 440, 62);
+      const eg = endlessCard.addComponent(Graphics);
+      eg.fillColor = this.hex(eBg);
+      ((eg.fillColor) as any).a = 200;
+      eg.roundRect(-220, -31, 440, 62, 31);
+      eg.fill();
+
+      const eBorderColor = this.hex(eBorder);
+      eBorderColor.a = 120;
+      eg.strokeColor = eBorderColor;
+      eg.lineWidth = 1.8;
+      eg.stroke();
+
+      eg.fillColor = this.hex('#0A0F24');
+      eg.roundRect(92, -15, 110, 30, 15);
+      eg.fill();
+      eg.strokeColor = eBorderColor;
+      eg.lineWidth = 1.2;
+      eg.stroke();
+
+      eg.fillColor = this.hex('#38BDF8');
+      eg.moveTo(-188, -9);
+      eg.lineTo(-185, -2);
+      eg.lineTo(-178, 0);
+      eg.lineTo(-185, 2);
+      eg.lineTo(-188, 9);
+      eg.lineTo(-191, 2);
+      eg.lineTo(-198, 0);
+      eg.lineTo(-191, -2);
+      eg.close();
+      eg.fill();
+
+      this.createLabel(endlessCard, 'Title', new Vec3(-32, 2, 0), '极限挑战 · 无尽模式', 20, '#FFFFFF', 240, 34);
+      this.createLabel(endlessCard, 'Sub', new Vec3(147, 2, 0), `最佳 ${profile.endlessBestStage || 0} 阶`, 15, eBorder, 96, 26);
+
+      this.addClick(endlessCard, () => {
+        console.log('[HomeRoot] Clicked Secondary CTA: Endless Mode!');
+        if (this.onStartEndlessCallback) this.onStartEndlessCallback();
+      });
     }
   }
 
@@ -1640,7 +1693,8 @@ export class HomeRoot extends Component {
     const hasDailyReward = !ProfileManager.isTodaySignedin();
     const hasAchievementReward = profile.levelProgress >= 1 && !ProfileManager.isAchievementClaimed('first_start');
     const hasShareReward = profile.lastShareRewardDate !== CloudGameService.getTodayKey();
-    const shouldShowWelfareDot = hasDailyReward || hasShareReward || hasAchievementReward;
+    // Keep home red dots restrained: only alert for daily sign-in or claimable achievement (not daily share)
+    const shouldShowWelfareDot = hasDailyReward || hasAchievementReward;
 
     const themeSub = this.getCurrentThemeName();
     const unlockedThemeCount = (ProfileManager.isThemeUnlocked(0) ? 1 : 0) +

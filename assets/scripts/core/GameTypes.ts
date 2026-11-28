@@ -75,6 +75,7 @@ export interface LevelConfig {
   runnerStepSeconds: number;
   autoStart: boolean;
   obstacles: Array<[number, number]>;
+  portals?: Array<{ a: GridPos; b: GridPos }>;
   initialTiles?: Array<{ row: number; col: number; tile: TileInstance }>;
   starCores?: GridPos[];
   unstableCells?: Array<GridPos & { collapseAfterSteps: number }>;
@@ -98,6 +99,7 @@ export type PathNodeResult = 'pass' | 'goal' | 'dead' | 'blocked' | 'loop';
 export interface PathNode extends GridPos {
   result: PathNodeResult;
   color: RunnerColor;
+  teleported?: boolean;
 }
 
 export interface PreviewResult {

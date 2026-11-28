@@ -43,6 +43,8 @@ export interface UserProfile {
   bulletTimeUses?: number;
   endlessBestStage?: number;
   endlessBestScore?: number;
+  winStreak?: number;
+  freeHints?: number;
   grantedAdTransactions?: string[];
 }
 
@@ -103,6 +105,8 @@ export class ProfileManager {
       bulletTimeUses: 0,
       endlessBestStage: 0,
       endlessBestScore: 0,
+      winStreak: 0,
+      freeHints: 0,
       grantedAdTransactions: []
     };
   }
@@ -455,6 +459,49 @@ export class ProfileManager {
     return Math.max(0, Math.floor(profile.blessings?.[blessingId] || 0));
   }
 
+  public static getWinStreak(): number {
+    const profile = this.getProfile();
+    return Math.max(0, Math.floor(profile.winStreak || 0));
+  }
+
+  public static incrementWinStreak(): number {
+    const profile = this.getProfile();
+    const next = Math.min(99, Math.max(0, Math.floor(profile.winStreak || 0)) + 1);
+    profile.winStreak = next;
+    this.saveProfile(profile);
+    return next;
+  }
+
+  public static resetWinStreak(): void {
+    const profile = this.getProfile();
+    if (profile.winStreak) {
+      profile.winStreak = 0;
+      this.saveProfile(profile);
+    }
+  }
+
+  public static getFreeHints(): number {
+    const profile = this.getProfile();
+    return Math.max(0, Math.floor(profile.freeHints || 0));
+  }
+
+  public static addFreeHints(delta: number): number {
+    const profile = this.getProfile();
+    const next = Math.max(0, Math.floor(profile.freeHints || 0) + Math.floor(delta));
+    profile.freeHints = next;
+    this.saveProfile(profile);
+    return next;
+  }
+
+  public static consumeFreeHint(): boolean {
+    const profile = this.getProfile();
+    const cur = Math.max(0, Math.floor(profile.freeHints || 0));
+    if (cur <= 0) return false;
+    profile.freeHints = cur - 1;
+    this.saveProfile(profile);
+    return true;
+  }
+
   public static addBlessing(blessingId: string): number {
     const profile = this.getProfile();
     profile.blessings = profile.blessings || {};
@@ -644,6 +691,8 @@ export class ProfileManager {
     profile.bulletTimeUses = Number.isFinite(profile.bulletTimeUses) ? Math.max(0, Math.floor(profile.bulletTimeUses || 0)) : 0;
     profile.endlessBestStage = Number.isFinite(profile.endlessBestStage) ? Math.max(0, Math.floor(profile.endlessBestStage || 0)) : 0;
     profile.endlessBestScore = Number.isFinite(profile.endlessBestScore) ? Math.max(0, Math.floor(profile.endlessBestScore || 0)) : 0;
+    profile.winStreak = Number.isFinite(profile.winStreak) ? Math.max(0, Math.floor(profile.winStreak || 0)) : 0;
+    profile.freeHints = Number.isFinite(profile.freeHints) ? Math.max(0, Math.floor(profile.freeHints || 0)) : 0;
     profile.grantedAdTransactions = Array.isArray(profile.grantedAdTransactions) ? profile.grantedAdTransactions.slice(-100) : [];
     this.refreshSigninCycle(profile);
     return profile;

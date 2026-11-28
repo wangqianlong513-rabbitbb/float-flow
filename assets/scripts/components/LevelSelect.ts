@@ -150,7 +150,7 @@ export class LevelSelect extends Component {
 
     const poems = [
       { text: '✦ 极光冰原 · 终年冰封的星海，唤醒沉睡的第一缕晨曦 ✦', color: '#B5E9FF' },
-      { text: '✦ 星港迷雾 · 错综交织的星轨，在迷雾中寻觅回家的航标 ✦', color: '#C7D2FE' },
+      { text: '✦ 星雾暮青 · 幽夜静谧的星港，在暮青极光中寻觅航标 ✦', color: '#99F6E4' },
       { text: '✦ 日冕晨光 · 穿越无尽破晓，让浮岛重沐炽热辉光 ✦', color: '#FFD66B' },
       { text: '✦ 无尽星域 · 超越极限维度，探寻宇宙尽头的光芒 ✦', color: '#39D6B0' },
     ];
@@ -166,14 +166,14 @@ export class LevelSelect extends Component {
     const isRose = this.currentTheme === 1;
     const isGold = this.currentTheme === 2;
 
-    // 增强章节专属色彩辨识度：冰原(极光青/冰川蓝)、星港(梦幻紫/迷雾蓝)、晨光(温暖金/琥珀)
+    // 统一各章高质感配色：冰原(极光青)、星雾暮青(薄荷青蓝)、晨光(暖琥珀金)
     let chapterAccent = '#29BDE0';
     let chapterSub = '#B5E9FF';
     let chapterHeader = '#0E3A5F';
     if (chapter === 1) {
-      chapterAccent = '#818CF8';
-      chapterSub = '#C7D2FE';
-      chapterHeader = '#27235E';
+      chapterAccent = '#5EEAD4';
+      chapterSub = '#CCFBF1';
+      chapterHeader = '#123456';
     } else if (chapter === 2) {
       chapterAccent = '#F59E0B';
       chapterSub = '#FFD66B';
@@ -216,41 +216,31 @@ export class LevelSelect extends Component {
 
         const g = card.addComponent(Graphics);
         if (status === 'LOCKED') {
-          // 未解锁卡片：深邃冰原星夜暗基底（高对比度，彻底杜绝廉价灰白塑料蒙层！）
-          g.fillColor = this.hex('#081220');
-          ((g.fillColor) as any).a = 235;
+          // 柔和半透明雾化待解锁卡片，降低多把大黑锁造成的压迫感
+          g.fillColor = this.hex('#0C1E36');
+          ((g.fillColor) as any).a = 128;
           g.roundRect(-170, -98, 340, 196, 26);
           g.fill();
 
-          g.strokeColor = this.hex('#182B42');
-          ((g.strokeColor) as any).a = 180;
-          g.lineWidth = 1.4;
+          const isMilestone = levelNum % 5 === 0;
+          g.strokeColor = this.hex(isMilestone ? '#FDE047' : '#334E6E');
+          ((g.strokeColor) as any).a = isMilestone ? 120 : 95;
+          g.lineWidth = isMilestone ? 1.6 : 1.2;
           g.roundRect(-170, -98, 340, 196, 26);
           g.stroke();
 
-          // 绘制精致极简几何锁具 (Geometric Celestic Lock)
-          // 1. 锁梁 (Shackle)
-          g.strokeColor = this.hex('#94A3B8');
-          g.lineWidth = 3.2;
-          g.arc(0, 22, 14, 0, Math.PI, false);
+          // 极简小锁徽标
+          g.strokeColor = new Color(148, 163, 184, 150);
+          g.lineWidth = 2.0;
+          g.arc(0, 16, 9, 0, Math.PI, false);
           g.stroke();
-          g.moveTo(-14, 22); g.lineTo(-14, 10); g.stroke();
-          g.moveTo(14, 22); g.lineTo(14, 10); g.stroke();
-
-          // 2. 锁体 (Body)
-          g.fillColor = this.hex('#17253B');
-          g.roundRect(-22, -20, 44, 32, 8);
+          g.fillColor = new Color(30, 50, 78, 175);
+          g.roundRect(-14, -8, 28, 22, 6);
           g.fill();
-          g.strokeColor = this.hex('#3B5270');
-          g.lineWidth = 1.6;
-          g.roundRect(-22, -20, 44, 32, 8);
+          g.strokeColor = new Color(100, 130, 165, 140);
+          g.lineWidth = 1.2;
+          g.roundRect(-14, -8, 28, 22, 6);
           g.stroke();
-
-          // 3. 锁孔 (Keyhole)
-          g.fillColor = this.hex('#081220');
-          g.circle(0, -2, 3.8);
-          g.fill();
-          g.fillRect(-1.5, -8, 3, 6);
         } else if (status === 'ACTIVE') {
           // 当前挑战关卡：章节主色彩高亮脉冲、专属 Header 极光条
           g.fillColor = this.hex('#0D2238');
@@ -313,20 +303,23 @@ export class LevelSelect extends Component {
         }
 
         const numStr = levelNum < 10 ? `0${levelNum}` : `${levelNum}`;
-        const numColor = status === 'LOCKED' ? '#334155' : (status === 'ACTIVE' ? activeBorder : '#FFFFFF');
+        const numColor = status === 'LOCKED' ? '#64748B' : (status === 'ACTIVE' ? activeBorder : '#FFFFFF');
         this.createLabel(card, 'Num', new Vec3(-126, 48, 0), numStr, 34, numColor, 76, 46);
 
         if (status === 'LOCKED') {
-          this.createLabel(card, 'StatusText', new Vec3(0, -58, 0), '🔒 通关前置关卡解锁', 16, '#64748B', 220, 32);
+          const milestoneText = levelNum === 5
+            ? '🎁 解锁迷你灯塔'
+            : (levelNum === 10 ? '🎁 解锁星核树' : (levelNum % 5 === 0 ? '✦ 章节星图祝福' : '通关前关解锁'));
+          this.createLabel(card, 'StatusText', new Vec3(0, -56, 0), milestoneText, 15, levelNum % 5 === 0 ? '#FDE047' : '#7C93B0', 220, 30);
         } else {
           let topCol = status === 'ACTIVE' ? this.hex(activeBorder) : (levelNum % 2 === 0 ? this.hex('#153A60') : this.hex('#1C4978'));
           let leftCol = status === 'ACTIVE' ? this.hex('#0D4B66') : this.hex('#0D2642');
           let rightCol = status === 'ACTIVE' ? this.hex('#093345') : this.hex('#091C30');
 
           if (chapter === 1) {
-            topCol = status === 'ACTIVE' ? this.hex('#818CF8') : (levelNum % 2 === 0 ? this.hex('#2E2B6B') : this.hex('#3B3785'));
-            leftCol = status === 'ACTIVE' ? this.hex('#1E1B4B') : this.hex('#17153B');
-            rightCol = status === 'ACTIVE' ? this.hex('#131131') : this.hex('#0F0E24');
+            topCol = status === 'ACTIVE' ? this.hex('#5EEAD4') : (levelNum % 2 === 0 ? this.hex('#14425E') : this.hex('#1A5273'));
+            leftCol = status === 'ACTIVE' ? this.hex('#0E3247') : this.hex('#0C283C');
+            rightCol = status === 'ACTIVE' ? this.hex('#082130') : this.hex('#081D2B');
           } else if (chapter === 2) {
             topCol = status === 'ACTIVE' ? this.hex('#F59E0B') : (levelNum % 2 === 0 ? this.hex('#5A3E1B') : this.hex('#6E4C21'));
             leftCol = status === 'ACTIVE' ? this.hex('#3B2810') : this.hex('#2B1E0C');
